@@ -738,7 +738,8 @@ namespace PepperDash.Essentials.WebSocketServer
 
             foreach (var touchpanel in touchpanels.Select(tp =>
             {
-                var token = _secret.Tokens.FirstOrDefault((t) => t.Value.TouchpanelKey.Equals(tp.Key, StringComparison.InvariantCultureIgnoreCase));
+                // A saved token that isn't a touchpanel's can come back from the secret with a null key.
+                var token = _secret.Tokens.FirstOrDefault((t) => string.Equals(t.Value.TouchpanelKey, tp.Key, StringComparison.InvariantCultureIgnoreCase));
 
                 var messenger = _parent.GetRoomBridge(tp.DefaultRoomKey);
 
