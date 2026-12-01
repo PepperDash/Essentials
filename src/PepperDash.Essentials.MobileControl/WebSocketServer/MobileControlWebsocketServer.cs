@@ -705,7 +705,8 @@ namespace PepperDash.Essentials.WebSocketServer
 
             if (_secret != null)
             {
-                var newTouchpanels = touchpanels.Where(tp => !_secret.Tokens.Any(t => t.Value.TouchpanelKey != null && t.Value.TouchpanelKey.Equals(tp.Key, StringComparison.InvariantCultureIgnoreCase)));
+                // A secret file from an older version or edited by hand can hold an entry with no value or no key.
+                var newTouchpanels = touchpanels.Where(tp => !_secret.Tokens.Any(t => string.Equals(t.Value?.TouchpanelKey, tp.Key, StringComparison.InvariantCultureIgnoreCase)));
 
                 touchpanelsToAdd.AddRange(newTouchpanels);
             }
@@ -738,8 +739,8 @@ namespace PepperDash.Essentials.WebSocketServer
 
             foreach (var touchpanel in touchpanels.Select(tp =>
             {
-                // A saved token that isn't a touchpanel's can come back from the secret with a null key.
-                var token = _secret.Tokens.FirstOrDefault((t) => string.Equals(t.Value.TouchpanelKey, tp.Key, StringComparison.InvariantCultureIgnoreCase));
+                // Same guard as above: skip entries with no value or no key.
+                var token = _secret.Tokens.FirstOrDefault((t) => string.Equals(t.Value?.TouchpanelKey, tp.Key, StringComparison.InvariantCultureIgnoreCase));
 
                 var messenger = _parent.GetRoomBridge(tp.DefaultRoomKey);
 

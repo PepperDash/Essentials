@@ -105,8 +105,10 @@ xPanel to the IP table:
 - Like a touchpanel, it gets its own token the first time the program starts, keyed by the device key.
   The app receives that key as the client's touchpanel key.
 - The processor keeps the token in its secret file, so the URL stays the same across restarts.
-- The device's `appUrl` feedback (`devfb [deviceKey]`, or the startup log) gives the URL to bookmark. `defaultPath`
-  (optional) is added before the token, e.g. `http://[ip]:[port]/mc/app/techPin?token=[token]`.
+- The device's `appUrl` feedback (`devfb [deviceKey]`) gives the URL to bookmark. `defaultPath`
+  (optional) is added before the token, e.g. `http://[ip]:[port]/mc/app/techPin?token=[token]`. Use an app
+  route with no `.` that doesn't repeat part of `/mc/app` (such as `/app`); the processor's app server can't
+  serve those.
 - To replace the token (for example if the URL leaked), remove it with `mobileremoveuiclient [token]` and
   restart the program; the server then issues a new token for the device.
 

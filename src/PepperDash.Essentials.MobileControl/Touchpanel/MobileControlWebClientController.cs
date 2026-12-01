@@ -93,7 +93,8 @@ public class MobileControlWebClientController : EssentialsDevice, IMobileControl
 
         AppUrlFeedback.FireUpdate();
 
-        this.LogInformation("App URL: {appUrl}", _appUrl);
+        // The URL carries the client's token, so it is only logged at Verbose, as for panels.
+        this.LogVerbose("App URL: {appUrl}", _appUrl);
     }
 }
 

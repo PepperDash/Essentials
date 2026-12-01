@@ -25,7 +25,8 @@ public class MobileControlWebClientProperties
     /// <summary>
     /// An app route added to the client's URL, so it opens on that page, for example <c>/techPin</c> gives
     /// <c>http://[ip]:[port]/mc/app/techPin?token=[token]</c>. Optional; without it the URL opens the app's root.
-    /// The path must not contain its own query string.
+    /// The path must not contain its own query string or a <c>.</c>, and must not repeat part of <c>/mc/app</c>
+    /// (such as <c>/app</c>): the processor's app server can't serve those routes.
     /// </summary>
     [JsonProperty("defaultPath", NullValueHandling = NullValueHandling.Ignore)]
     public string DefaultPath { get; set; }
