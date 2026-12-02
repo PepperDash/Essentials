@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>PepperDash.Essentials.Iot</RootNamespace>
+    <TargetFramework>net8</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <Deterministic>false</Deterministic>
+    <AssemblyTitle>PepperDash.Essentials.Iot</AssemblyTitle>
+    <AssemblyName>PepperDash.Essentials.Iot</AssemblyName>
+    <Company>PepperDash Technologies</Company>
+    <Product>PepperDash.Essentials.Iot</Product>
+    <Description>Reports PepperDash Essentials device state and events to AWS IoT, directly or through a site Greengrass core.</Description>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+    <InformationalVersion>$(Version)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+    <Authors>PepperDash Technologies</Authors>
+    <PackageId>PepperDash.Essentials.Iot</PackageId>
+    <PackageTags>crestron 4series</PackageTags>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
+    <DefineConstants>TRACE;DEBUG;SERIES4</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
+    <DebugType>pdbonly</DebugType>
+    <DefineConstants>TRACE;SERIES4</DefineConstants>
+    <DocumentationFile>bin\$(Configuration)\PepperDash.Essentials.Iot.xml</DocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="bin\**" />
+    <EmbeddedResource Remove="bin\**" />
+    <None Remove="bin\**" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Crestron.SimplSharp.SDK.ProgramLibrary" Version="2.21.274" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\PepperDash.Core\PepperDash.Core.csproj" />
+    <ProjectReference Include="..\PepperDash.Essentials.Core\PepperDash.Essentials.Core.csproj">
+      <Private>false</Private>
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </ProjectReference>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Features and the sink are internal: only Essentials adds features. The tests reach them through this. -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>PepperDash.Essentials.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+</Project>

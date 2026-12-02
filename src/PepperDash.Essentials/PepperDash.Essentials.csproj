@@ -42,5 +42,6 @@
     <ProjectReference Include="..\PepperDash.Essentials.Devices.Common\PepperDash.Essentials.Devices.Common.csproj" />
     <ProjectReference Include="..\PepperDash.Essentials.MobileControl.Messengers\PepperDash.Essentials.MobileControl.Messengers.csproj" />
     <ProjectReference Include="..\PepperDash.Essentials.MobileControl\PepperDash.Essentials.MobileControl.csproj" />
+    <ProjectReference Include="..\PepperDash.Essentials.Iot\PepperDash.Essentials.Iot.csproj" />
   </ItemGroup>
 </Project>

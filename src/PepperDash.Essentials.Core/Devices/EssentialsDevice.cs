@@ -90,14 +90,34 @@ public abstract class EssentialsDevice : Device
     /// Override this method to perform any initialization that requires all devices to be activated. 
     /// This method is called automatically after the DeviceManager.AllDevicesActivated event is fired, 
     /// and should not be called directly.
-    /// If this is not called then no Mobile Control messengers will be created.
+    /// If this is not called then no Mobile Control messengers or IoT features will be created.
     /// </summary>
     /// <returns></returns>
     protected override bool CustomActivate()
     {
         CreateMobileControlMessengers();
 
+        CreateIotFeatures();
+
         return base.CustomActivate();
+    }
+
+    /// <summary>
+    /// Override this method to change which IoT features are created for this device during the Activation phase.
+    /// A device is reported only when its config opts it in; with no IoT controller in the program this does nothing.
+    /// </summary>
+    protected virtual void CreateIotFeatures()
+    {
+        var controller = DeviceManager.AllDevices
+            .OfType<IIotPushController>()
+            .FirstOrDefault();
+
+        if (controller == null)
+        {
+            return;
+        }
+
+        controller.AddFeaturesForDevice(this);
     }
 
     /// <summary>
