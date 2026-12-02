@@ -82,6 +82,36 @@ room/UI-client slot it's joining:
 Each connected client is tracked as a `UiClient`; disconnecting removes its subscriptions from
 every messenger it was subscribed to.
 
+#### A fixed URL for a browser-only client
+
+For a client that only ever runs in a browser (for example a technician's bookmarked page), add an
+`mcwebclient` device instead of creating the token by hand. It needs no IP-ID, so it doesn't add an
+xPanel to the IP table:
+
+```json
+{
+  "key": "tech-browser-1",
+  "name": "Tech Browser",
+  "type": "mcwebclient",
+  "group": "touchpanel",
+  "properties": {
+    "defaultRoomKey": "room-1",
+    "useDirectServer": true,
+    "defaultPath": "/techPin"
+  }
+}
+```
+
+- Like a touchpanel, it gets its own token the first time the program starts, keyed by the device key.
+  The app receives that key as the client's touchpanel key.
+- The processor keeps the token in its secret file, so the URL stays the same across restarts.
+- The device's `appUrl` feedback (`devfb [deviceKey]`) gives the URL to bookmark. `defaultPath`
+  (optional) is added before the token, e.g. `http://[ip]:[port]/mc/app/techPin?token=[token]`. Use an app
+  route with no `.` that doesn't repeat part of `/mc/app` (such as `/app`); the processor's app server can't
+  serve those.
+- To replace the token (for example if the URL leaked), remove it with `mobileremoveuiclient [token]` and
+  restart the program; the server then issues a new token for the device.
+
 ### The message envelope
 
 Every message sent in either direction is the same simple JSON envelope
