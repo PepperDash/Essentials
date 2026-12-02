@@ -16,7 +16,7 @@ namespace PepperDash.Essentials.Iot;
 /// reach it only through <see cref="IIotFeatureHost"/>; nothing outside this assembly can publish.
 /// </summary>
 /// <remarks>
-/// The <c>iotpush</c> device (the MQTT connection, a later step) owns one of these and supplies the sink.
+/// The <c>iotpush</c> device (<see cref="IotPushDevice"/>) owns one of these and is its sink.
 /// </remarks>
 internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost, IDisposable
 {
