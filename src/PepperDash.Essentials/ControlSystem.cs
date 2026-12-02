@@ -191,6 +191,10 @@ public class ControlSystem : CrestronControlSystem, ILoadConfig, IInitialization
             CrestronConsole.AddNewConsoleCommand(PrintInitializationExceptions,
                 "getinitexceptions", "Reports any exceptions that occurred during initialization", ConsoleAccessLevelEnum.AccessOperator);
 
+            // Crestron rejects help text over 79 bytes by throwing, which would abort startup here
+            CrestronConsole.AddNewConsoleCommand(PrintPluginLoadIssues,
+                "pluginissues", "Reports plugin load problems. Add 'verbose' for details", ConsoleAccessLevelEnum.AccessOperator);
+
             DeviceManager.AddDevice(new EssentialsWebApi("essentialsWebApi", "Essentials Web API"));
 
             if (!Debug.DoNotLoadConfigOnNextBoot)
@@ -491,6 +495,11 @@ public class ControlSystem : CrestronControlSystem, ILoadConfig, IInitialization
     /// </summary>
     void Load()
     {
+        // Each load signals its own tie lines loaded. A reload (the go command, the web API's config
+        // load) doesn't tear down first, so the previous load's state would otherwise carry over.
+        DeviceManager.ResetTieLinesLoaded();
+        DeviceManager.InitializationExceptionsTarget = this;
+
         LoadDevices();
         LoadRooms();
 
@@ -579,6 +588,20 @@ public class ControlSystem : CrestronControlSystem, ILoadConfig, IInitialization
     /// Helper method to load tie lines.  This should run after devices have loaded
     /// </summary>
     public void LoadTieLines()
+    {
+        try
+        {
+            LoadTieLinesFromConfig();
+        }
+        finally
+        {
+            // Devices activated before this; let those waiting to route know the tie lines are loaded
+            // (#1568). In a finally so they're never left waiting, even if mapping the routes throws.
+            DeviceManager.NotifyTieLinesLoaded();
+        }
+    }
+
+    private void LoadTieLinesFromConfig()
     {
         // In the future, we can't necessarily just clear here because devices
         // might be making their own internal sources/tie lines
@@ -932,6 +955,24 @@ public class ControlSystem : CrestronControlSystem, ILoadConfig, IInitialization
         Debug.LogMessage(LogEventLevel.Information, "All Rooms Loaded.");
     }
 
+    private void PrintPluginLoadIssues(string args)
+    {
+        args ??= string.Empty;
+
+        if (args.Contains("?"))
+        {
+            CrestronConsole.ConsoleCommandResponse("Usage: pluginissues [verbose]\r\n");
+            CrestronConsole.ConsoleCommandResponse("Reports plugins that failed to load, were skipped, or were built against newer Essentials or SDK versions than are running.\r\n");
+            return;
+        }
+
+        var verbose = args.Trim().Equals("verbose", StringComparison.OrdinalIgnoreCase);
+
+        // Passed as an argument, not the format string: issue text can contain braces from exception messages
+        CrestronConsole.ConsoleCommandResponse("{0}",
+            PluginLoadReportFormatter.Format(PluginLoader.PluginLoadReports, Global.AssemblyVersion, verbose));
+    }
+
     private void PrintInitializationExceptions(string args)
     {
         if (args.Contains("?"))
@@ -956,6 +997,7 @@ public class ControlSystem : CrestronControlSystem, ILoadConfig, IInitialization
 
 
     internal static void LoadAssets(string applicationDirectoryPath, string filePathPrefix) =>
-        AssetLoader.Load(applicationDirectoryPath, filePathPrefix);
+        AssetLoader.Load(applicationDirectoryPath, filePathPrefix,
+            CrestronEnvironment.DevicePlatform == eDevicePlatform.Server);
 }
 

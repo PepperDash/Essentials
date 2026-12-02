@@ -165,6 +165,11 @@ public class EssentialsWebApi : EssentialsDevice
                 Name = "DebugSession",
                 RouteHandler = new DebugSessionRequestHandler()
             },
+            new HttpCwsRoute("debugSession/messages")
+            {
+                Name = "DebugSessionMessages",
+                RouteHandler = new DebugSessionMessagesRequestHandler()
+            },
             new HttpCwsRoute("doNotLoadConfigOnNextBoot")
             {
                 Name = "DoNotLoadConfigOnNextBoot",
@@ -200,6 +205,11 @@ public class EssentialsWebApi : EssentialsDevice
                 Name = "Routing Feedback WebSocket Session",
                 RouteHandler = new RoutingFeedbackSessionRequestHandler()
             },
+            new HttpCwsRoute("routingFeedbackSession/messages")
+            {
+                Name = "Routing Feedback Messages",
+                RouteHandler = new RoutingFeedbackMessagesRequestHandler()
+            },
             new HttpCwsRoute("routingCommand")
             {
                 Name = "Execute Routing Command",
@@ -226,6 +236,11 @@ public class EssentialsWebApi : EssentialsDevice
                 Name = "Get Secrets Template",
                 RouteHandler = new SecretsTemplateRequestHandler()
             },
+            new HttpCwsRoute("secrets/storage")
+            {
+                Name = "Get Secrets Storage Usage",
+                RouteHandler = new SecretsStorageRequestHandler()
+            },
             new HttpCwsRoute("secrets")
             {
                 Name = "List Secrets",
@@ -235,6 +250,11 @@ public class EssentialsWebApi : EssentialsDevice
             {
                 Name = "Get Initialization Exceptions",
                 RouteHandler = new GetInitializationExceptionsRequestHandler()
+            },
+            new HttpCwsRoute("pluginLoadIssues")
+            {
+                Name = "Get Plugin Load Issues",
+                RouteHandler = new GetPluginLoadIssuesRequestHandler()
             }
         };
 

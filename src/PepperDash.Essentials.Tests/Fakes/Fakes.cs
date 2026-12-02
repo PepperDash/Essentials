@@ -1,3 +1,4 @@
+using System.Text;
 using PepperDash.Core.Abstractions;
 
 namespace PepperDash.Essentials.Tests.Fakes;
@@ -10,10 +11,21 @@ internal class FakeCrestronEnvironment : ICrestronEnvironment
     public uint ApplicationNumber { get; set; } = 1;
     public uint RoomId { get; set; } = 0;
 
+    private readonly object _handlersLock = new();
+    private int _programStatusHandlers;
+
+    /// <summary>How many handlers are subscribed to <see cref="ProgramStatusChanged"/>.</summary>
+    public int ProgramStatusHandlerCount
+    {
+        get { lock (_handlersLock) return _programStatusHandlers; }
+    }
+
+    // Counted, never raised: a Stopping event would dispose every GenericQueue in the process,
+    // including the routing queue other tests rely on.
     public event EventHandler<ProgramStatusEventArgs>? ProgramStatusChanged
     {
-        add { }
-        remove { }
+        add { lock (_handlersLock) _programStatusHandlers++; }
+        remove { lock (_handlersLock) _programStatusHandlers--; }
     }
 
     public event EventHandler<PepperDashEthernetEventArgs>? EthernetEventReceived
@@ -28,10 +40,48 @@ internal class FakeCrestronEnvironment : ICrestronEnvironment
 
 internal class NoOpCrestronConsole : ICrestronConsole
 {
+    private readonly object _commandsLock = new();
+    private readonly Dictionary<string, Action<string>> _commands = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The replies of the command <see cref="RunCommand"/> is running, on this flow only.</summary>
+    private readonly AsyncLocal<StringBuilder?> _reply = new();
+
+    /// <summary>Whether a console command with this name has been added.</summary>
+    public bool HasCommand(string command)
+    {
+        lock (_commandsLock) return _commands.ContainsKey(command);
+    }
+
+    /// <summary>
+    /// Runs a console command that was added, as typed at the console (<c>devfb</c> with <c>avr</c>), and returns
+    /// what it answered with <see cref="ConsoleCommandResponse"/>. Log messages aren't part of the reply.
+    /// </summary>
+    public string RunCommand(string command, string args = "")
+    {
+        Action<string> callback;
+        lock (_commandsLock) callback = _commands[command];
+        var reply = new StringBuilder();
+        _reply.Value = reply;
+        try
+        {
+            callback(args);
+        }
+        finally
+        {
+            _reply.Value = null;
+        }
+
+        return reply.ToString();
+    }
+
     public void PrintLine(string message) { }
     public void Print(string message) { }
-    public void ConsoleCommandResponse(string message) { }
-    public void AddNewConsoleCommand(Action<string> _, string __, string ___, ConsoleAccessLevel ____) { }
+    public void ConsoleCommandResponse(string message) => _reply.Value?.Append(message);
+
+    public void AddNewConsoleCommand(Action<string> callback, string command, string __, ConsoleAccessLevel ___)
+    {
+        lock (_commandsLock) _commands[command] = callback;
+    }
 }
 
 internal class InMemoryCrestronDataStore : ICrestronDataStore

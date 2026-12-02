@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Crestron.SimplSharp;
 using Crestron.SimplSharpPro;
 using Crestron.SimplSharpPro.DeviceSupport;
+using Crestron.SimplSharpPro.UC;
 using Crestron.SimplSharpPro.UI;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -26,10 +27,32 @@ namespace PepperDash.Essentials.Touchpanel
     /// Mobile Control touchpanel controller that provides app control, Zoom integration, 
     /// and mobile control functionality for Crestron touchpanels.
     /// </summary>
-    public class MobileControlTouchpanelController : TouchpanelBase, IHasFeedback, ITswAppControl, ITswZoomControl, IDeviceInfoProvider, IMobileControlCrestronTouchpanelController, ITheme
+    public class MobileControlTouchpanelController : TouchpanelBase, IHasFeedback, ITswAppControl, ITswZoomControl, IDeviceInfoProvider, IMobileControlCrestronTouchpanelController, ITheme, ICommunicationMonitor
     {
         private readonly MobileControlTouchpanelProperties localConfig;
         private IMobileControlRoomMessenger _bridge;
+
+        /// <summary>
+        /// Gets the CommunicationMonitor tracking the panel's online/offline state, so the panel
+        /// shows up on the Health page like any other monitored device.
+        /// </summary>
+        public StatusMonitorBase CommunicationMonitor { get; private set; }
+
+        /// <summary>
+        /// Stands in for the real monitor when no panel object was supplied, so consumers of
+        /// <see cref="ICommunicationMonitor"/> never see a null monitor.
+        /// </summary>
+        private sealed class NullCommunicationMonitor : StatusMonitorBase
+        {
+            public NullCommunicationMonitor(IKeyed parent) : base(parent, 120000, 300000)
+            {
+                Status = MonitorStatus.InError;
+                Message = "Panel is not initialized";
+            }
+
+            public override void Start() { }
+            public override void Stop() { }
+        }
 
         private const string CacheBusterParamName = "cb";
 
@@ -149,6 +172,10 @@ namespace PepperDash.Essentials.Touchpanel
         public MobileControlTouchpanelController(string key, string name, BasicTriListWithSmartObject panel, MobileControlTouchpanelProperties config) : base(key, name, panel, config)
         {
             localConfig = config;
+
+            CommunicationMonitor = panel != null
+                ? new CrestronGenericBaseCommunicationMonitor(this, panel, 120000, 300000)
+                : new NullCommunicationMonitor(this);
 
             AddPostActivationAction(SubscribeForMobileControlUpdates);
 
@@ -390,6 +417,8 @@ namespace PepperDash.Essentials.Touchpanel
         /// </summary>
         protected override bool CustomActivate()
         {
+            CommunicationMonitor.Start();
+
             var appMessenger = new ITswAppControlMessenger($"appControlMessenger-{Key}", $"/device/{Key}", this);
 
             var zoomMessenger = new ITswZoomControlMessenger($"zoomControlMessenger-{Key}", $"/device/{Key}", this);
@@ -445,6 +474,17 @@ namespace PepperDash.Essentials.Touchpanel
 
             Panel.OnlineStatusChange -= Panel_OnlineChange;
             Panel.OnlineStatusChange += Panel_OnlineChange;
+        }
+
+        /// <summary>
+        /// Stops the CommunicationMonitor on deactivation.
+        /// </summary>
+        /// <returns>True if deactivation was successful; otherwise, false.</returns>
+        public override bool Deactivate()
+        {
+            CommunicationMonitor.Stop();
+
+            return base.Deactivate();
         }
 
         private void Panel_OnlineChange(GenericBase sender, OnlineOfflineEventArgs args)
@@ -737,7 +777,7 @@ namespace PepperDash.Essentials.Touchpanel
         /// <summary>
         /// HideOpenApp method
         /// </summary>
-        public void HideOpenApp()
+        public virtual void HideOpenApp()
         {
             if (Panel is TswX70Base x70Panel)
             {
@@ -755,7 +795,7 @@ namespace PepperDash.Essentials.Touchpanel
         /// <summary>
         /// OpenApp method
         /// </summary>
-        public void OpenApp()
+        public virtual void OpenApp()
         {
             if (Panel is TswX70Base x70Panel)
             {
@@ -773,7 +813,7 @@ namespace PepperDash.Essentials.Touchpanel
         /// <summary>
         /// CloseOpenApp method
         /// </summary>
-        public void CloseOpenApp()
+        public virtual void CloseOpenApp()
         {
             if (Panel is TswX70Base x70Panel)
             {
@@ -867,7 +907,7 @@ namespace PepperDash.Essentials.Touchpanel
         /// </summary>
         public MobileControlTouchpanelControllerFactory()
         {
-            TypeNames = new List<string>() { "mccrestronapp", "mctsw550", "mctsw750", "mctsw1050", "mctsw560", "mctsw760", "mctsw1060", "mctsw570", "mctsw770", "mcts770", "mctsw1070", "mcts1070", "mcxpanel", "mcdge1000" };
+            TypeNames = new List<string>() { "mccrestronapp", "mctsw550", "mctsw750", "mctsw1050", "mctsw560", "mctsw760", "mctsw1060", "mctsw570", "mctsw770", "mcts770", "mctsw1070", "mcts1070", "mctsw1080", "mcts1080", "mcxpanel", "mcdge1000", "mcucengineflexteams" };
             MinimumEssentialsFrameworkVersion = "2.0.0";
 
             factories = new Dictionary<string, Func<uint, CrestronControlSystem, string, BasicTriListWithSmartObject>>
@@ -892,7 +932,10 @@ namespace PepperDash.Essentials.Touchpanel
                 {"ts770", (id, controlSystem, projectName) => new Ts770(id, controlSystem)},
                 {"tsw1070", (id, controlSystem, projectName) => new Tsw1070(id, controlSystem)},
                 {"ts1070", (id, controlSystem, projectName) => new Ts1070(id, controlSystem)},
-                {"dge1000", (id, controlSystem, projectName) => new Dge1000(id, controlSystem)}
+                {"tsw1080", (id, controlSystem, projectName) => new Tsw1080(id, controlSystem)},
+                {"ts1080", (id, controlSystem, projectName) => new Ts1080(id, controlSystem)},
+                {"dge1000", (id, controlSystem, projectName) => new Dge1000(id, controlSystem)},
+                {"ucengineflexteams", (id, controlSystem, projectName) => new UcEngineFlexTeams(id, controlSystem)}
             };
         }
 
@@ -914,6 +957,13 @@ namespace PepperDash.Essentials.Touchpanel
             if (panel == null)
             {
                 Debug.LogError("Unable to create Touchpanel for type {type}. Touchpanel Controller WILL NOT function correctly", dc.Type);
+            }
+
+            if (panel is UcEngineFlexTeams engine)
+            {
+                Debug.LogDebug("Factory Attempting to create new MobileControlUcEngineController");
+
+                return new MobileControlUcEngineController(dc.Key, dc.Name, engine, props);
             }
 
             Debug.LogDebug("Factory Attempting to create new MobileControlTouchpanelController");

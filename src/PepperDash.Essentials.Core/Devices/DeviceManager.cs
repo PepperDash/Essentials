@@ -1,12 +1,15 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using Crestron.SimplSharp;
 using Crestron.SimplSharpPro;
 using PepperDash.Core;
+using PepperDash.Essentials.Core.DeviceTypeInterfaces;
 using Serilog.Events;
+using PdCore = PepperDash.Core.Abstractions;
 
 
 namespace PepperDash.Essentials.Core;
@@ -27,11 +30,57 @@ public static class DeviceManager
     public static event EventHandler<EventArgs> AllDevicesRegistered;
 
     /// <summary>
-    /// Event raised when all devices have been initialized
+    /// Event raised at most once per activation, when every <see cref="EssentialsDevice"/> has finished
+    /// its initialization (which runs on the thread pool after <see cref="AllDevicesActivated"/>).
+    /// A device raises its <see cref="EssentialsDevice.Initialized"/> only the first time it
+    /// initializes, so an activation that adds no new device doesn't raise it.
     /// </summary>
+    /// <remarks>
+    /// Raised on a thread-pool thread, in no fixed order with the tie-line load: the tie lines may
+    /// not be loaded yet. Startup work that routes should also wait with
+    /// <see cref="RunWhenTieLinesLoaded"/>.
+    /// </remarks>
     public static event EventHandler<EventArgs> AllDevicesInitialized;
 
+    /// <summary>
+    /// Event raised once per load, after the control system has loaded the tie lines from config
+    /// (also when the config has none). Devices are activated before the tie lines load, so a route
+    /// made during or right after activation can find no path; a device that routes at startup can
+    /// wait for this. Prefer <see cref="RunWhenTieLinesLoaded"/>, which also covers the case where
+    /// the tie lines are already loaded.
+    /// </summary>
+    /// <remarks>
+    /// Handlers run synchronously on the thread running the load, one at a time, before the actions
+    /// waiting in <see cref="RunWhenTieLinesLoaded"/>. A handler that throws is logged (and listed by
+    /// the <c>getinitexceptions</c> console command) and the rest still run.
+    /// </remarks>
+    public static event EventHandler<EventArgs> AllTieLinesLoaded;
+
+    /// <summary>
+    /// True once the control system has finished loading the tie lines for the current load (also if
+    /// loading them failed, so nothing is left waiting). False again at the start of the next load and
+    /// at a teardown (<see cref="Initialize"/>, <see cref="DeactivateAll"/>).
+    /// </summary>
+    public static bool AreTieLinesLoaded { get; private set; }
+
+    // Where a caught tie-lines-loaded callback failure is recorded (for getinitexceptions). Set by the
+    // control system; null off a processor. Not read through Global, whose static constructor needs
+    // the Crestron data store and so can't run off a processor.
+    internal static IInitializationExceptions InitializationExceptionsTarget { get; set; }
+
+    private static readonly object _tieLinesLock = new();
+
+    private static List<Action> _runWhenTieLinesLoaded = new();
+
+    // Incremented by every reset, so a notification in progress can tell it was torn down.
+    private static int _tieLinesGeneration;
+
     private static readonly object _deviceLock = new();
+
+    private static readonly object _allDevicesInitializedLock = new();
+
+    // Set once AllDevicesInitialized has been raised for the current activation.
+    private static bool _allDevicesInitializedRaised;
 
     //public static List<Device> Devices { get { return _Devices; } }
     //static List<Device> _Devices = new List<Device>();
@@ -54,28 +103,76 @@ public static class DeviceManager
     /// <remarks>This method sets up the control system for device management by enabling the addition of
     /// devices  and registering a series of console commands for interacting with devices. These commands allow 
     /// operators to list device statuses, feedbacks, and managed devices, as well as perform actions  such as
-    /// simulating communication, debugging device streams, and accessing device properties and methods.</remarks>
-    /// <param name="cs">The <see cref="CrestronControlSystem"/> instance representing the control system to initialize.</param>
+    /// simulating communication, debugging device streams, and accessing device properties and methods.
+    ///
+    /// The commands go to the <see cref="PdCore.ICrestronConsole"/> registered with
+    /// <see cref="PdCore.DebugServiceRegistration"/>, or straight to the Crestron console if none is.
+    /// Neither the control system nor the Crestron SDK is needed, so a test that has registered fakes
+    /// can call <c>Initialize(null)</c> to allow adding devices (and again after <see cref="ActivateAll"/>
+    /// to allow it again).</remarks>
+    /// <param name="cs">The <see cref="CrestronControlSystem"/> instance representing the control system to initialize. Not used; may be null.</param>
     public static void Initialize(CrestronControlSystem cs)
     {
         AddDeviceEnabled = true;
+        ResetTieLinesLoaded();
+        ResetAllDevicesInitialized();
 
-        CrestronConsole.AddNewConsoleCommand(ListDeviceCommStatuses, "devcommstatus", "Lists the communication status of all devices",
-            ConsoleAccessLevelEnum.AccessOperator);
-        CrestronConsole.AddNewConsoleCommand(ListDeviceFeedbacks, "devfb", "Lists current feedbacks",
-            ConsoleAccessLevelEnum.AccessOperator);
-        CrestronConsole.AddNewConsoleCommand(ListDevices, "devlist", "Lists current managed devices",
-            ConsoleAccessLevelEnum.AccessOperator);
-        CrestronConsole.AddNewConsoleCommand(DeviceJsonApi.DoDeviceActionWithJson, "devjson", "",
-            ConsoleAccessLevelEnum.AccessOperator);
-        CrestronConsole.AddNewConsoleCommand(s => CrestronConsole.ConsoleCommandResponse(DeviceJsonApi.GetProperties(s)), "devprops", "", ConsoleAccessLevelEnum.AccessOperator);
-        CrestronConsole.AddNewConsoleCommand(s => CrestronConsole.ConsoleCommandResponse(DeviceJsonApi.GetMethods(s)), "devmethods", "", ConsoleAccessLevelEnum.AccessOperator);
-        CrestronConsole.AddNewConsoleCommand(s => CrestronConsole.ConsoleCommandResponse(DeviceJsonApi.GetApiMethods(s)), "apimethods", "", ConsoleAccessLevelEnum.AccessOperator);
-        CrestronConsole.AddNewConsoleCommand(SimulateComReceiveOnDevice, "devsimreceive",
-            "Simulates incoming data on a com device", ConsoleAccessLevelEnum.AccessOperator);
+        AddConsoleCommand(ListDeviceCommStatuses, "devcommstatus", "Lists the communication status of all devices");
+        AddConsoleCommand(ListDeviceFeedbacks, "devfb", "Lists current feedbacks");
+        AddConsoleCommand(ListDevices, "devlist", "Lists current managed devices");
+        AddConsoleCommand(DeviceJsonApi.DoDeviceActionWithJson, "devjson", "");
+        AddConsoleCommand(s => CrestronConsole.ConsoleCommandResponse(DeviceJsonApi.GetProperties(s)), "devprops", "");
+        AddConsoleCommand(s => CrestronConsole.ConsoleCommandResponse(DeviceJsonApi.GetMethods(s)), "devmethods", "");
+        AddConsoleCommand(s => CrestronConsole.ConsoleCommandResponse(DeviceJsonApi.GetApiMethods(s)), "apimethods", "");
+        AddConsoleCommand(SimulateComReceiveOnDevice, "devsimreceive", "Simulates incoming data on a com device");
 
-        CrestronConsole.AddNewConsoleCommand(SetDeviceStreamDebugging, "setdevicestreamdebug", "set comm debug [deviceKey] [off/rx/tx/both] ([minutes])", ConsoleAccessLevelEnum.AccessOperator);
-        CrestronConsole.AddNewConsoleCommand(s => DisableAllDeviceStreamDebugging(), "disableallstreamdebug", "disables stream debugging on all devices", ConsoleAccessLevelEnum.AccessOperator);
+        AddConsoleCommand(SetDeviceStreamDebugging, "setdevicestreamdebug", "set comm debug [deviceKey] [off/rx/tx/both] ([minutes])");
+        AddConsoleCommand(s => DisableAllDeviceStreamDebugging(), "disableallstreamdebug", "disables stream debugging on all devices");
+    }
+
+    /// <summary>Adds an operator-level console command (see <see cref="Initialize"/>).</summary>
+    private static void AddConsoleCommand(Action<string> callback, string command, string helpText)
+    {
+        var console = PdCore.DebugServiceRegistration.Console;
+        if (console == null)
+        {
+            AddCrestronConsoleCommand(callback, command, helpText);
+            return;
+        }
+
+        console.AddNewConsoleCommand(callback, command, helpText, PdCore.ConsoleAccessLevel.AccessOperator);
+    }
+
+    // Kept out of AddConsoleCommand, and never inlined, so compiling it doesn't load CrestronConsole.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void AddCrestronConsoleCommand(Action<string> callback, string command, string helpText)
+    {
+        CrestronConsole.AddNewConsoleCommand(s => callback(s), command, helpText, ConsoleAccessLevelEnum.AccessOperator);
+    }
+
+    /// <summary>
+    /// Answers the console command being run, on the console it was typed on, whatever the console log level: through
+    /// the console registered with <see cref="PdCore.DebugServiceRegistration"/>, or the Crestron console if none is
+    /// (as <see cref="AddConsoleCommand"/> registers them).
+    /// </summary>
+    /// <param name="message">The text to print, with its own line endings.</param>
+    internal static void ConsoleCommandResponse(string message)
+    {
+        var console = PdCore.DebugServiceRegistration.Console;
+        if (console == null)
+        {
+            CrestronConsoleCommandResponse(message);
+            return;
+        }
+
+        console.ConsoleCommandResponse(message);
+    }
+
+    // Never inlined, so compiling ConsoleCommandResponse doesn't load CrestronConsole.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void CrestronConsoleCommandResponse(string message)
+    {
+        CrestronConsole.ConsoleCommandResponse(message);
     }
 
     /// <summary>
@@ -83,6 +180,9 @@ public static class DeviceManager
     /// </summary>
     public static void ActivateAll()
     {
+        // Each activation raises AllDevicesInitialized once its devices have initialized.
+        ResetAllDevicesInitialized();
+
         OnAllDevicesRegistered();
 
         lock (_deviceLock)
@@ -145,15 +245,30 @@ public static class DeviceManager
         } // end lock
     }
 
+    // Each device's Initialized is raised on its own thread-pool thread (EssentialsDevice), so two
+    // devices finishing together could both see every device initialized and raise
+    // AllDevicesInitialized twice (#1570). Checked and set under a lock, it's raised once per activation.
     private static void DeviceManager_Initialized(object sender, EventArgs e)
     {
-        var allInitialized = Devices.Values.OfType<EssentialsDevice>().All(d => d.IsInitialized);
-
-        if (allInitialized)
+        lock (_allDevicesInitializedLock)
         {
-            Debug.LogMessage(LogEventLevel.Information, "****All Devices Initalized****");
+            if (_allDevicesInitializedRaised) return;
 
-            OnAllDevicesInitialized();
+            if (!Devices.Values.OfType<EssentialsDevice>().All(d => d.IsInitialized)) return;
+
+            _allDevicesInitializedRaised = true;
+        }
+
+        Debug.LogMessage(LogEventLevel.Information, "****All Devices Initalized****");
+
+        OnAllDevicesInitialized();
+    }
+
+    private static void ResetAllDevicesInitialized()
+    {
+        lock (_allDevicesInitializedLock)
+        {
+            _allDevicesInitializedRaised = false;
         }
     }
 
@@ -189,12 +304,137 @@ public static class DeviceManager
     /// </summary>
     public static void DeactivateAll()
     {
+        // Reset first: from here on, tie-lines-loaded callbacks that haven't started are skipped
+        // rather than run against devices being deactivated.
+        ResetTieLinesLoaded();
+
         lock (_deviceLock)
         {
             foreach (var d in Devices.Values.OfType<Device>())
             {
                 d.Deactivate();
             }
+        }
+    }
+
+    /// <summary>
+    /// Marks the tie lines from config as loaded, raises <see cref="AllTieLinesLoaded"/>, and runs the
+    /// actions waiting in <see cref="RunWhenTieLinesLoaded"/>. A second call in the same load does nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>For the Essentials control system, which calls it once per load after loading the tie lines
+    /// (including when the config has none), and for test harnesses that stand in for it, e.g. to test
+    /// a device that waits with <see cref="RunWhenTieLinesLoaded"/>. Devices shouldn't call it: an early
+    /// call releases every waiter before the tie lines exist.</para>
+    /// <para>Each handler and action that throws is logged and the rest still run. If a teardown
+    /// (<see cref="DeactivateAll"/> or <see cref="Initialize"/>) happens while this runs, for example
+    /// from a handler, the handlers and actions not yet started are skipped: they belong to devices
+    /// that have just been deactivated. The check is made before each one, so a teardown on another
+    /// thread can still overlap the one that is running.</para>
+    /// </remarks>
+    public static void NotifyTieLinesLoaded()
+    {
+        List<Action> waiting;
+        int generation;
+        lock (_tieLinesLock)
+        {
+            if (AreTieLinesLoaded) return;
+
+            AreTieLinesLoaded = true;
+            waiting = _runWhenTieLinesLoaded;
+            _runWhenTieLinesLoaded = new();
+            generation = _tieLinesGeneration;
+        }
+
+        var handlers = AllTieLinesLoaded?.GetInvocationList() ?? Array.Empty<Delegate>();
+        foreach (EventHandler<EventArgs> handler in handlers)
+        {
+            if (!IsTieLinesGeneration(generation)) return;
+            RunTieLinesLoadedCallback(handler, () => handler(null, EventArgs.Empty), "AllTieLinesLoaded handler");
+        }
+
+        foreach (var action in waiting)
+        {
+            if (!IsTieLinesGeneration(generation)) return;
+            RunTieLinesLoadedCallback(action, action, "RunWhenTieLinesLoaded action");
+        }
+    }
+
+    // One failing device's startup callback mustn't stop the others or fail the load, as with activation.
+    // The failure is logged against the subscriber (source), and listed by getinitexceptions.
+    private static void RunTieLinesLoadedCallback(Delegate source, Action invoke, string kind)
+    {
+        try
+        {
+            invoke();
+        }
+        catch (Exception ex)
+        {
+            InitializationExceptionsTarget?.InitializationExceptions?.Add(ex);
+
+            var method = $"{source.Method.DeclaringType?.FullName}.{source.Method.Name}";
+            const string message = "Error in a tie-lines-loaded callback ({kind:l}, {method:l}); continuing with the rest";
+            if (source.Target is IKeyed device)
+                Debug.LogMessage(LogEventLevel.Error, ex, device, message, kind, method);
+            else
+                Debug.LogMessage(LogEventLevel.Error, ex, message, kind, method);
+        }
+    }
+
+    private static bool IsTieLinesGeneration(int generation)
+    {
+        lock (_tieLinesLock)
+        {
+            return _tieLinesGeneration == generation;
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="action"/> once the tie lines from config are loaded: at once if they
+    /// already are, otherwise when the control system has loaded them. Unlike subscribing to
+    /// <see cref="AllTieLinesLoaded"/>, this can't miss a load that happened before the call. Use it
+    /// for anything a device does at startup that routes.
+    /// </summary>
+    /// <remarks>
+    /// <para>The action runs synchronously. If the tie lines are already loaded it runs at once on the
+    /// caller's thread, and an exception goes to the caller. That includes a call made while the
+    /// <see cref="AllTieLinesLoaded"/> handlers are still running. Otherwise it waits, then runs on the
+    /// thread running the load, after the handlers and in the order the waiting actions were added;
+    /// an exception is then logged (and listed by <c>getinitexceptions</c>) and the rest still run.
+    /// Don't block in it.</para>
+    /// <para>An action still waiting at a teardown (<see cref="Initialize"/> or <see cref="DeactivateAll"/>)
+    /// or at the start of the next load is dropped. There is no way to remove one otherwise.</para>
+    /// </remarks>
+    /// <param name="action">What to run once the tie lines are loaded.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="action"/> is null.</exception>
+    public static void RunWhenTieLinesLoaded(Action action)
+    {
+        if (action == null) throw new ArgumentNullException(nameof(action));
+
+        lock (_tieLinesLock)
+        {
+            if (!AreTieLinesLoaded)
+            {
+                _runWhenTieLinesLoaded.Add(action);
+                return;
+            }
+        }
+
+        action();
+    }
+
+    /// <summary>
+    /// Marks the tie lines as not loaded and drops the actions waiting for them. Called at a teardown
+    /// and by the control system at the start of each load, so each load signals once.
+    /// </summary>
+    internal static void ResetTieLinesLoaded()
+    {
+        lock (_tieLinesLock)
+        {
+            AreTieLinesLoaded = false;
+            _runWhenTieLinesLoaded = new();
+            // Stops a NotifyTieLinesLoaded that is running from starting any more handlers or actions.
+            _tieLinesGeneration++;
         }
     }
 
@@ -219,16 +459,19 @@ public static class DeviceManager
     //    }
     //}
 
+    // devlist and devfb answer the command (as on 2.x: a00d186c, 3db274ac), not through the log: a log line prints only
+    // at the console's log level, with a log prefix, and isn't the command's reply.
     private static void ListDevices(string s)
     {
-        Debug.LogMessage(LogEventLevel.Information, "{0} Devices registered with Device Manager:", Devices.Count);
+        ConsoleCommandResponse($"{Devices.Count} Devices registered with Device Manager:\r\n");
+
         var sorted = Devices.Values.ToList();
         sorted.Sort((a, b) => a.Key.CompareTo(b.Key));
 
         foreach (var d in sorted)
         {
             var name = d is IKeyName ? (d as IKeyName).Name : "---";
-            Debug.LogMessage(LogEventLevel.Information, "  [{0}] {1}", d.Key, name);
+            ConsoleCommandResponse($"  [{d.Key}] {name}\r\n");
         }
     }
 
@@ -237,12 +480,12 @@ public static class DeviceManager
         var dev = GetDeviceForKey(devKey);
         if (dev == null)
         {
-            Debug.LogMessage(LogEventLevel.Information, "Device '{0}' not found", devKey);
+            ConsoleCommandResponse($"Device '{devKey}' not found\r\n");
             return;
         }
         if (!(dev is IHasFeedback statusDev))
         {
-            Debug.LogMessage(LogEventLevel.Information, "Device '{0}' does not have visible feedbacks", devKey);
+            ConsoleCommandResponse($"Device '{devKey}' does not have visible feedbacks\r\n");
             return;
         }
         statusDev.DumpFeedbacksToConsole(true);

@@ -6,6 +6,7 @@ using Crestron.SimplSharpPro;
 using Crestron.SimplSharpPro.GeneralIO;
 using PepperDash.Core;
 using PepperDash.Core.Logging;
+using PepperDash.Essentials.Core.Devices;
 using Serilog.Events;
 
 
@@ -77,26 +78,19 @@ namespace PepperDash.Essentials.Core;
 	            Debug.LogMessage(LogEventLevel.Information, this, "Configured com Port for this device does not exist.");
 	            return;
 	        }
-        if (Port.Parent is CrestronControlSystem)
-        {
-            var result = Port.Register();
-            if (result != eDeviceRegistrationUnRegistrationResponse.Success)
-            {
-                Debug.LogMessage(LogEventLevel.Information, this, "ERROR: Cannot register Com port: {0}", result);
-                return; // false
-            }
-        }
-
-
 			if (Port.Parent is CrestronControlSystem || Port.Parent is CenIoCom102)
 			{
-				var result = Port.Register();
+				var alreadyRegistered = Port.Registered;
+				var result = PortRegistration.RegisterOnce(() => Port.Registered, Port.Register);
 				if (result != eDeviceRegistrationUnRegistrationResponse.Success)
 				{
 					this.LogError($"Cannot register {Key} using {Port.Parent.GetType().Name}-comport-{Port.ID} (result == {result})");
 					return;
 				}
-				this.LogInformation($"Successfully registered {Key} using {Port.Parent.GetType().Name}-comport-{Port.ID} (result == {result})");
+
+				this.LogInformation(alreadyRegistered
+					? $"{Key} using {Port.Parent.GetType().Name}-comport-{Port.ID} was already registered"
+					: $"Successfully registered {Key} using {Port.Parent.GetType().Name}-comport-{Port.ID} (result == {result})");
 			}
 
 			var specResult = Port.SetComPortSpec(Spec);
@@ -108,6 +102,31 @@ namespace PepperDash.Essentials.Core;
 			this.LogInformation($"Successfully set comspec for {Key} using {Port.Parent.GetType().Name}-comport-{Port.ID} (result == {specResult})");
 
 			Port.SerialDataReceived += Port_SerialDataReceived;
+		}
+
+		/// <summary>
+		/// Applies a new com spec to the already registered port
+		/// </summary>
+		/// <param name="spec">COM port specification</param>
+		/// <returns>true if the spec was applied</returns>
+		public bool SetComPortSpec(ComPort.ComPortSpec spec)
+		{
+			if (Port == null)
+			{
+				this.LogError("Unable to set comspec for {key}. Com port does not exist", Key);
+				return false;
+			}
+
+			var specResult = Port.SetComPortSpec(spec);
+			if (specResult != 0)
+			{
+				this.LogError($"Cannot set comspec for {Key} using {Port.Parent.GetType().Name}-comport-{Port.ID} (result == {specResult})");
+				return false;
+			}
+
+			Spec = spec;
+			this.LogInformation($"Successfully set comspec for {Key} using {Port.Parent.GetType().Name}-comport-{Port.ID} (result == {specResult})");
+			return true;
 		}
 
 		/// <summary>
@@ -131,16 +150,14 @@ namespace PepperDash.Essentials.Core;
         if (bytesHandler != null)
         {
             var bytes = Encoding.GetEncoding(28591).GetBytes(s);
-				if (StreamDebugging.RxStreamDebuggingIsEnabled)
-					Debug.LogMessage(LogEventLevel.Information, this, "Received: '{0}'", ComTextHelper.GetEscapedText(bytes));
+				this.PrintReceivedBytes(bytes);
             bytesHandler(this, new GenericCommMethodReceiveBytesArgs(bytes));
 				eventSubscribed = true;
         }
         var textHandler = TextReceived;
         if (textHandler != null)
         {
-				if (StreamDebugging.RxStreamDebuggingIsEnabled)
-					Debug.LogMessage(LogEventLevel.Information, this, "Received: '{0}'", s);
+				this.PrintReceivedText(s);
             textHandler(this, new GenericCommMethodReceiveTextArgs(s));
 				eventSubscribed = true;
         }
@@ -167,8 +184,7 @@ namespace PepperDash.Essentials.Core;
 			if (Port == null)
 				return;
 
-        if (StreamDebugging.TxStreamDebuggingIsEnabled)
-            Debug.LogMessage(LogEventLevel.Information, this, "Sending {0} characters of text: '{1}'", text.Length, text);
+        this.PrintSentText(text);
         Port.Send(text);
 		}
 
@@ -180,8 +196,7 @@ namespace PepperDash.Essentials.Core;
 			if (Port == null)
 				return;
 			var text = Encoding.GetEncoding(28591).GetString(bytes, 0, bytes.Length);
-        if (StreamDebugging.TxStreamDebuggingIsEnabled)
-            Debug.LogMessage(LogEventLevel.Information, this, "Sending {0} bytes: '{1}'", bytes.Length, ComTextHelper.GetEscapedText(bytes));
+        this.PrintSentBytes(bytes);
 
 			Port.Send(text);
 		}

@@ -9,6 +9,7 @@ using Crestron.SimplSharp;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Serialization;
 using PepperDash.Core;
+using PepperDash.Core.Web;
 using PepperDash.Essentials.Core.Routing;
 using Serilog.Events;
 using WebSocketSharp;
@@ -25,12 +26,10 @@ public class RoutingFeedbackWebsocket : IKeyed
 {
     private HttpServer _httpsServer;
     private readonly string _path = "/routing/join/";
-    private const string _certificateName = "selfCres";
-    private const string _certificatePassword = "cres12345";
+    private const string _certificatePassword = PepperDash.Core.Web.ProcessorCertificate.Password;
     private const long DEBOUNCE_MS = 200;
 
-    private static string CertPath =>
-        $"{Path.DirectorySeparatorChar}user{Path.DirectorySeparatorChar}{_certificateName}.pfx";
+    private static string CertPath => PepperDash.Core.Web.ProcessorCertificate.FilePath;
 
     private readonly Dictionary<string, Timer> _debounceTimers = new Dictionary<string, Timer>();
 
@@ -50,8 +49,70 @@ public class RoutingFeedbackWebsocket : IKeyed
         NullValueHandling = NullValueHandling.Ignore
     };
 
+    // Whether the routing event handlers are attached. They stay attached while the WebSocket server
+    // runs or a client is polling.
+    private bool _subscribed;
+    private readonly object _subscriptionLock = new object();
+    private Timer _pollIdleTimer;
+
     /// <inheritdoc/>
     public string Key => "RoutingFeedbackWebsocket";
+
+    /// <summary>
+    /// Routing messages for clients that poll over HTTP instead of connecting to the WebSocket, for
+    /// example on a Virtual Control server whose firewall blocks the WebSocket port. Collects only while
+    /// a client is polling.
+    /// </summary>
+    public PolledMessageBuffer PollBuffer { get; } = new PolledMessageBuffer(500, TimeSpan.FromSeconds(60));
+
+    /// <summary>
+    /// Starts collecting routing messages for a polling client and returns the snapshot to start from.
+    /// </summary>
+    /// <param name="cursor">The ID to pass as <c>since</c> on the first poll.</param>
+    /// <returns>The full routing state, in the same form the WebSocket sends on connect.</returns>
+    public string StartPolling(out long cursor)
+    {
+        EnsureSubscribed();
+
+        // Take the cursor before building the snapshot, so a change made in between is delivered again
+        // rather than lost. Every routing message carries absolute state, so a repeat is harmless.
+        cursor = PollBuffer.Activate();
+
+        lock (_subscriptionLock)
+        {
+            if (_pollIdleTimer == null)
+            {
+                _pollIdleTimer = new Timer(PollBuffer.IdleTimeout.TotalMilliseconds / 2) { AutoReset = true };
+                _pollIdleTimer.Elapsed += (s, e) => StopWhenIdle();
+                _pollIdleTimer.Start();
+            }
+        }
+
+        return GetSnapshotMessage();
+    }
+
+    /// <summary>
+    /// Stops collecting routing messages for polling clients.
+    /// </summary>
+    public void StopPolling()
+    {
+        PollBuffer.Deactivate();
+        StopWhenIdle();
+    }
+
+    private void StopWhenIdle()
+    {
+        lock (_subscriptionLock)
+        {
+            if (PollBuffer.IsActive) return;
+
+            _pollIdleTimer?.Stop();
+            _pollIdleTimer?.Dispose();
+            _pollIdleTimer = null;
+
+            if (!IsRunning) UnsubscribeFromRoutingEvents();
+        }
+    }
 
     /// <summary>
     /// Gets the port number on which the server is currently running.
@@ -155,7 +216,7 @@ public class RoutingFeedbackWebsocket : IKeyed
             _httpsServer.Start();
 
             RoutingFeedbackClient.Owner = this;
-            SubscribeToRoutingEvents();
+            EnsureSubscribed();
 
             Debug.LogMessage(LogEventLevel.Information, "Routing Feedback WebSocket ready at {url}", this, Url);
         }
@@ -171,8 +232,6 @@ public class RoutingFeedbackWebsocket : IKeyed
     /// </summary>
     public void StopServer()
     {
-        UnsubscribeFromRoutingEvents();
-
         try
         {
             if (_httpsServer == null || !_httpsServer.IsListening)
@@ -186,6 +245,14 @@ public class RoutingFeedbackWebsocket : IKeyed
         {
             Debug.LogError(ex, "Routing Feedback WebSocket failed to stop: {message}", this, ex.Message);
         }
+        finally
+        {
+            // Polling clients still need the events
+            lock (_subscriptionLock)
+            {
+                if (!PollBuffer.IsActive) UnsubscribeFromRoutingEvents();
+            }
+        }
     }
 
     /// <summary>
@@ -193,78 +260,32 @@ public class RoutingFeedbackWebsocket : IKeyed
     /// </summary>
     internal string GetSnapshotMessage()
     {
-        var midpointRoutes = new Dictionary<string, List<MidpointRouteDto>>();
-        var sinkRoutes = new Dictionary<string, List<SinkRouteDto>>();
-
-        // Collect midpoint current routes
-        var midpointDevices = DeviceManager.AllDevices.OfType<IRoutingMidpointWithFeedback>();
-        foreach (var device in midpointDevices)
-        {
-            if (device.CurrentRoutes == null || device.CurrentRoutes.Count == 0)
-                continue;
-
-            midpointRoutes[device.Key] = device.CurrentRoutes
-                .Where(r => r.InputPort != null)
-                .Select(r => new MidpointRouteDto
-                {
-                    InputPortKey = r.InputPort.Key,
-                    OutputPortKey = r.OutputPort?.Key,
-                    SignalType = (r.SignalType ?? r.InputPort.Type).ToString()
-                })
-                .ToList();
-        }
-
-        // Collect sink current sources directly from each sink's own current-source bookkeeping
-        // (ICurrentSources, part of IRoutingSinkWithFeedback), which is authoritative regardless of
-        // whether the route was made via a tie line (ReleaseAndMakeRoute) or a device-specific bulk
-        // API (e.g. IHasDynamicMultiviewLayout.ApplyDynamicLayout) that never touches
-        // TieLineCollection/RouteDescriptorCollection at all.
-        var sinkDevices = DeviceManager.AllDevices.OfType<IRoutingSinkWithFeedback>();
-        foreach (var device in sinkDevices)
-        {
-            if (device.CurrentInputPort == null)
-                continue;
-
-            var sourceKey = RoutingGraphHelpers.GetCurrentSourceKey(device);
-            if (string.IsNullOrEmpty(sourceKey))
-                continue;
-
-            var deviceKey = device.Key;
-            var inputPortKey = device.CurrentInputPort.Key;
-
-            if (_tileChildren.TryGetValue(deviceKey, out var tileInfo))
-            {
-                deviceKey = tileInfo.Parent.Key;
-                inputPortKey = RoutingGraphHelpers.QualifyTilePortKey(tileInfo.TileNumber, inputPortKey);
-            }
-
-            if (!sinkRoutes.TryGetValue(deviceKey, out var routes))
-            {
-                routes = new List<SinkRouteDto>();
-                sinkRoutes[deviceKey] = routes;
-            }
-
-            routes.Add(new SinkRouteDto
-            {
-                InputPortKey = inputPortKey,
-                SourceDeviceKey = sourceKey,
-                SignalType = device.CurrentInputPort.Type.ToString()
-            });
-        }
+        var routes = RoutingGraphHelpers.BuildRoutingSnapshot(_tileChildren);
 
         var snapshot = new RoutingSnapshotDto
         {
             Type = "snapshot",
-            MidpointRoutes = midpointRoutes,
-            SinkRoutes = sinkRoutes,
-            Layouts = RoutingGraphHelpers.BuildMultiviewLayoutSnapshot()
+            MidpointRoutes = routes.MidpointRoutes,
+            SinkRoutes = routes.SinkRoutes,
+            Layouts = routes.Layouts
         };
 
         return JsonConvert.SerializeObject(snapshot, JsonSettings);
     }
 
+    private void EnsureSubscribed()
+    {
+        lock (_subscriptionLock)
+        {
+            if (_subscribed) return;
+
+            SubscribeToRoutingEvents();
+        }
+    }
+
     private void SubscribeToRoutingEvents()
     {
+        _subscribed = true;
         _tileChildren = RoutingGraphHelpers.BuildTileChildMap();
 
         var midpointDevices = DeviceManager.AllDevices.OfType<IRoutingMidpointWithFeedback>();
@@ -300,6 +321,8 @@ public class RoutingFeedbackWebsocket : IKeyed
 
     private void UnsubscribeFromRoutingEvents()
     {
+        _subscribed = false;
+
         var midpointDevices = DeviceManager.AllDevices.OfType<IRoutingMidpointWithFeedback>();
         foreach (var device in midpointDevices)
         {
@@ -326,13 +349,13 @@ public class RoutingFeedbackWebsocket : IKeyed
         {
             var routes = midpoint.CurrentRoutes?
                 .Where(r => r.InputPort != null)
-                .Select(r => new MidpointRouteDto
+                .Select(r => new MidpointRouteInfo
                 {
                     InputPortKey = r.InputPort.Key,
                     OutputPortKey = r.OutputPort?.Key,
                     SignalType = (r.SignalType ?? r.InputPort.Type).ToString()
                 })
-                .ToList() ?? new List<MidpointRouteDto>();
+                .ToList() ?? new List<MidpointRouteInfo>();
 
             var msg = new MidpointRouteChangedDto
             {
@@ -484,9 +507,12 @@ public class RoutingFeedbackWebsocket : IKeyed
 
     private void Broadcast(string message)
     {
-        if (_httpsServer == null || !_httpsServer.IsListening) return;
+        PollBuffer.Add(message);
 
-        var service = _httpsServer.WebSocketServices[_path];
+        var server = _httpsServer;
+        if (server == null || !server.IsListening) return;
+
+        var service = server.WebSocketServices[_path];
         if (service == null) return;
 
         service.Sessions.Broadcast(message);
@@ -512,8 +538,8 @@ public class RoutingFeedbackWebsocket : IKeyed
     private class RoutingSnapshotDto
     {
         public string Type { get; set; }
-        public Dictionary<string, List<MidpointRouteDto>> MidpointRoutes { get; set; }
-        public Dictionary<string, List<SinkRouteDto>> SinkRoutes { get; set; }
+        public Dictionary<string, List<MidpointRouteInfo>> MidpointRoutes { get; set; }
+        public Dictionary<string, List<SinkRouteInfo>> SinkRoutes { get; set; }
         public Dictionary<string, MultiviewLayoutState> Layouts { get; set; }
     }
 
@@ -528,27 +554,13 @@ public class RoutingFeedbackWebsocket : IKeyed
     {
         public string Type { get; set; }
         public string DeviceKey { get; set; }
-        public List<MidpointRouteDto> Routes { get; set; }
+        public List<MidpointRouteInfo> Routes { get; set; }
     }
 
     private class SinkInputChangedDto
     {
         public string Type { get; set; }
         public string DeviceKey { get; set; }
-        public string InputPortKey { get; set; }
-        public string SourceDeviceKey { get; set; }
-        public string SignalType { get; set; }
-    }
-
-    private class MidpointRouteDto
-    {
-        public string InputPortKey { get; set; }
-        public string OutputPortKey { get; set; }
-        public string SignalType { get; set; }
-    }
-
-    private class SinkRouteDto
-    {
         public string InputPortKey { get; set; }
         public string SourceDeviceKey { get; set; }
         public string SignalType { get; set; }

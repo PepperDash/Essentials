@@ -16,6 +16,7 @@ using System.IO;
 using WebSocketSharp;
 using WebSocketSharp.Server;
 using WebSocketSharp.Net;
+using PepperDash.Core.Web;
 
 namespace PepperDash.Core;
 
@@ -31,10 +32,8 @@ public class DebugWebsocketSink : ILogEventSink, IKeyed
     private HttpServer _httpsServer;
 
     private readonly string _path = "/debug/join/";
-    private const string _certificateName = "selfCres";
-    private const string _certificatePassword = "cres12345";
-    private static string CertPath =>
-        $"{Path.DirectorySeparatorChar}user{Path.DirectorySeparatorChar}{_certificateName}.pfx";
+    private const string _certificatePassword = PepperDash.Core.Web.ProcessorCertificate.Password;
+    private static string CertPath => PepperDash.Core.Web.ProcessorCertificate.FilePath;
 
     /// <summary>
     /// Gets the port number on which the HTTPS server is currently running.
@@ -123,6 +122,13 @@ public class DebugWebsocketSink : ILogEventSink, IKeyed
 
     /// <inheritdoc/>
     public string Key => "DebugWebsocketSink";
+
+    /// <summary>
+    /// Log messages for clients that poll over HTTP instead of connecting to the WebSocket, for example
+    /// on a Virtual Control server whose firewall blocks the WebSocket port. Collects only while a
+    /// client is polling.
+    /// </summary>
+    public PolledMessageBuffer PollBuffer { get; } = new PolledMessageBuffer(1000, TimeSpan.FromSeconds(60));
 
     private readonly ITextFormatter _textFormatter;
 
@@ -225,8 +231,7 @@ public class DebugWebsocketSink : ILogEventSink, IKeyed
 
             using var cert = request.CreateSelfSigned(notBefore, notAfter);
 
-            var separator = Path.DirectorySeparatorChar;
-            var outputPath = string.Format("{0}user{1}{2}.pfx", separator, separator, _certificateName);
+            var outputPath = CertPath;
 
             var pfxBytes = cert.Export(X509ContentType.Pfx, _certificatePassword);
             File.WriteAllBytes(outputPath, pfxBytes);
@@ -248,12 +253,22 @@ public class DebugWebsocketSink : ILogEventSink, IKeyed
     /// <param name="logEvent">The log event to be formatted and broadcasted. Cannot be null.</param>
     public void Emit(LogEvent logEvent)
     {
-        if (_httpsServer == null || !_httpsServer.IsListening) return;
+        // StopServer can null the field from another thread, so work from one reference
+        var server = _httpsServer;
+        var listening = server != null && server.IsListening;
+        var polling = PollBuffer.IsActive;
+
+        if (!listening && !polling) return;
 
         var sw = new StringWriter();
         _textFormatter.Format(logEvent, sw);
+        var message = sw.ToString();
 
-        _httpsServer.WebSocketServices[_path].Sessions.Broadcast(sw.ToString());
+        if (polling)
+            PollBuffer.Add(message);
+
+        if (listening)
+            server.WebSocketServices[_path]?.Sessions.Broadcast(message);
     }
 
     /// <summary>
