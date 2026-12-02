@@ -1,0 +1,191 @@
+using FluentAssertions;
+using System.Collections.Concurrent;
+using Newtonsoft.Json.Linq;
+using PepperDash.Essentials.Core;
+using PepperDash.Essentials.Core.Config;
+using PepperDash.Essentials.Iot;
+
+namespace PepperDash.Essentials.Tests.Iot;
+
+/// <summary>A published message as the sink received it.</summary>
+internal sealed record Published(string Topic, JObject Payload, int Qos);
+
+/// <summary>Stands in for the MQTT connection: records every publish.</summary>
+internal sealed class FakeSink : IIotSink
+{
+    public string ThingName { get; set; } = "test-ggv2-company-device";
+    public bool IsConnected { get; set; }
+    public ConcurrentQueue<Published> Sent { get; } = new();
+
+    public event EventHandler? Connected;
+
+    public void Publish(string topic, string payload, int qos) => Sent.Enqueue(new Published(topic, Parse(payload), qos));
+
+    /// <summary>Parses without turning ISO strings into dates, so tests see the payload as sent.</summary>
+    private static JObject Parse(string payload) =>
+        Newtonsoft.Json.JsonConvert.DeserializeObject<JObject>(payload, new Newtonsoft.Json.JsonSerializerSettings { DateParseHandling = Newtonsoft.Json.DateParseHandling.None })!;
+
+    public void Connect()
+    {
+        IsConnected = true;
+        Connected?.Invoke(this, EventArgs.Empty);
+    }
+
+    public IReadOnlyList<Published> ShadowUpdates =>
+        Sent.Where(p => p.Topic == $"$aws/things/{ThingName}/shadow/name/essentials-push/update").ToList();
+
+    /// <summary><c>state.reported</c> of the only shadow update sent.</summary>
+    public JObject SingleReported => (JObject)ShadowUpdates.Should().ContainSingle().Subject.Payload["state"]!["reported"]!;
+}
+
+/// <summary>A device interface a test feature reports.</summary>
+internal interface ITestReading
+{
+    int Reading { get; }
+    string? Label { get; }
+    event EventHandler ReadingChanged;
+}
+
+/// <summary>A device interface a test event feature reports.</summary>
+internal interface ITestButton
+{
+    event EventHandler<string> Pressed;
+}
+
+internal sealed class ReadingDevice : EssentialsDevice, ITestReading, ITestButton
+{
+    public ReadingDevice(string key) : base(key, key) { }
+
+    public int Reading { get; private set; }
+    public string? Label { get; private set; }
+    public event EventHandler? ReadingChanged;
+    public event EventHandler<string>? Pressed;
+
+    public void Set(int reading, string? label = "label")
+    {
+        Reading = reading;
+        Label = label;
+        ReadingChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void Press(string button) => Pressed?.Invoke(this, button);
+}
+
+/// <summary>A device with none of the test interfaces.</summary>
+internal sealed class PlainDevice : EssentialsDevice
+{
+    public PlainDevice(string key) : base(key, key) { }
+}
+
+internal sealed class ReadingState
+{
+    [Newtonsoft.Json.JsonProperty("reading")]
+    public int Reading { get; set; }
+
+    [Newtonsoft.Json.JsonProperty("label")]
+    public string? Label { get; set; }
+
+    [Newtonsoft.Json.JsonProperty("detail")]
+    public ReadingDetail? Detail { get; set; }
+}
+
+internal sealed class ReadingDetail
+{
+    [Newtonsoft.Json.JsonProperty("unit")]
+    public string? Unit { get; set; }
+
+    [Newtonsoft.Json.JsonProperty("source")]
+    public string? Source { get; set; }
+}
+
+/// <summary>Test state feature: the device's reading under <c>readings.{deviceKey}</c>. Negative readings are invalid.</summary>
+internal sealed class ReadingStateFeature : IotStateFeature<ReadingState>
+{
+    public const string FeatureName = "reading";
+    private readonly ITestReading _device;
+
+    /// <summary>Lets a test report a state directly, including one the device could not produce.</summary>
+    public Func<ReadingState>? Override { get; set; }
+
+    public ReadingStateFeature(EssentialsDevice device, string featureKey = FeatureName, string shadowKey = "readings")
+        : base(featureKey, shadowKey, device)
+    {
+        _device = (ITestReading)device;
+    }
+
+    protected override void Start() => _device.ReadingChanged += (s, e) => ReportState(GetCurrentState());
+
+    protected override ReadingState GetCurrentState() =>
+        Override?.Invoke() ?? new ReadingState { Reading = _device.Reading, Label = _device.Label };
+
+    protected override IEnumerable<string> Validate(ReadingState state)
+    {
+        if (state.Reading < 0) yield return "reading must not be negative";
+    }
+
+    public void Report(ReadingState state) => ReportState(state);
+}
+
+internal sealed class PressedData
+{
+    [Newtonsoft.Json.JsonProperty("button")]
+    public string? Button { get; set; }
+}
+
+/// <summary>Test event feature: <c>button.pressed</c>. An empty button name is invalid.</summary>
+internal sealed class ButtonEventFeature : IotEventFeature
+{
+    public const string FeatureName = "button";
+
+    public static readonly IotEventDefinition<PressedData> PressedEvent = new(
+        "pressed", "1.0", d => string.IsNullOrEmpty(d.Button) ? new[] { "button is required" } : Array.Empty<string>());
+
+    private readonly ITestButton _device;
+
+    public ButtonEventFeature(EssentialsDevice device) : base(FeatureName, device)
+    {
+        _device = (ITestButton)device;
+    }
+
+    protected override void Start() => _device.Pressed += (s, button) => PublishEvent(PressedEvent, new PressedData { Button = button });
+
+    public void Publish(PressedData data, string? correlationId = null) => PublishEvent(PressedEvent, data, correlationId);
+}
+
+internal static class IotTest
+{
+    public static readonly IotFeatureFactoryEntry ReadingEntry =
+        new(typeof(ITestReading), ReadingStateFeature.FeatureName, d => new ReadingStateFeature(d));
+
+    public static readonly IotFeatureFactoryEntry ButtonEntry =
+        new(typeof(ITestButton), ButtonEventFeature.FeatureName, d => new ButtonEventFeature(d));
+
+    public static readonly DateTime Now = new(2026, 12, 2, 15, 4, 5, 678, DateTimeKind.Utc);
+
+    /// <summary>Device config with <c>properties.iot</c> set, or no iot section when <paramref name="iot"/> is null.</summary>
+    public static DeviceConfig Config(string key, object? iot) => new()
+    {
+        Key = key,
+        Name = key,
+        Type = "test",
+        Properties = iot == null ? new JObject() : new JObject { ["iot"] = JToken.FromObject(iot) },
+    };
+
+    public static object OptIn(params string[] features) => new { enabled = true, features };
+
+    public static IotFeatureController Controller(
+        FakeSink sink,
+        IEnumerable<DeviceConfig> configs,
+        IEnumerable<IotFeatureFactoryEntry>? entries = null,
+        TimeSpan? coalesceWindow = null)
+    {
+        var byKey = configs.ToDictionary(c => c.Key, StringComparer.OrdinalIgnoreCase);
+        return new IotFeatureController(
+            "iot",
+            sink,
+            entries ?? new[] { ReadingEntry, ButtonEntry },
+            key => byKey.TryGetValue(key, out var c) ? c : null!,
+            coalesceWindow ?? TimeSpan.FromHours(1),
+            () => Now);
+    }
+}

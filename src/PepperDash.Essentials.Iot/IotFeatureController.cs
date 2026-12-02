@@ -260,6 +260,11 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         }
     }
 
+    /// <summary>
+    /// Sends pending state now instead of at the end of the coalesce window. For tests.
+    /// </summary>
+    internal void FlushState() => _writer.Flush();
+
     private static DeviceConfig FindLoadedDeviceConfig(string deviceKey) =>
         ConfigReader.ConfigObject?.Devices?.FirstOrDefault(d =>
             d.Key != null && d.Key.Equals(deviceKey, StringComparison.OrdinalIgnoreCase));
