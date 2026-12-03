@@ -94,6 +94,23 @@ public class IotEventFeatureTests
     }
 
     [Fact]
+    public void DroppedAndSentEvents_AreCounted()
+    {
+        var sink = new FakeSink();
+        var device = new ReadingDevice("dev1");
+        var controller = IotTest.Controller(sink, new[] { IotTest.Config("dev1", null) }, features: new[] { "button" });
+        controller.AddFeaturesForDevice(device);
+
+        device.Press("a");
+        device.Press("b");
+        sink.Connect();
+        device.Press("c");
+
+        controller.Counters.EventsDroppedOffline.Should().Be(2);
+        controller.Counters.EventsSent.Should().Be(1);
+    }
+
+    [Fact]
     public void APayloadOver128KB_IsNotSent()
     {
         var (sink, _, feature) = Create();

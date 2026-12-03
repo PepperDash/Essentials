@@ -224,3 +224,66 @@ public class IotReloadTests : IDisposable
             .And.NotContain(CertificatePem.Split('\n')[1]);
     }
 }
+
+/// <summary>
+/// <c>iotstatus</c>: mode, connection state, thing name, enabled features and counters; never a secret.
+/// </summary>
+public class IotStatusTests : IDisposable
+{
+    private readonly FakeBroker _broker = new();
+    private readonly List<IotPushDevice> _devices = new();
+
+    private IotPushDevice Make(IotPushConfig config)
+    {
+        var device = new IotPushDevice("iot", "AWS IoT", config, () => null!, _broker.Create,
+            (d, t) => Task.CompletedTask, new Secrets(rootCa: CaPem).Read);
+        _devices.Add(device);
+        return device;
+    }
+
+    public void Dispose()
+    {
+        foreach (var device in _devices) device.StopConnection();
+    }
+
+    [Fact]
+    public void TheCommandIsAdded()
+    {
+        Make(Direct());
+
+        TestInitializer.Console.HasCommand("iotstatus").Should().BeTrue();
+    }
+
+    [Fact]
+    public void ShowsModeConnectionThingFeaturesAndCounters_AndNoSecret()
+    {
+        var config = Direct();
+        config.Features = new List<string> { "no-such-feature" };
+        var device = Make(config);
+
+        var before = device.Status();
+        _broker.Succeed();
+        device.StartConnection();
+        WaitUntil(() => device.IsConnected, "connect");
+        var after = device.Status();
+
+        before.Should().Contain("Mode:        direct").And.Contain("Connection:  not connecting")
+            .And.Contain($"Thing:       {ThingName}").And.Contain("Features:    none")
+            .And.Contain("Events dropped offline:    0");
+        after.Should().Contain("Connection:  connected").And.Contain("Connections made:          1");
+        foreach (var text in new[] { before, after })
+        {
+            text.Should().NotContain("BEGIN").And.NotContain(PrivateKeyPem.Split('\n')[1])
+                .And.NotContain(CertificatePem.Split('\n')[1]).And.NotContain(CaPem.Split('\n')[1]);
+        }
+    }
+
+    [Fact]
+    public void WhenIotIsOff_SaysSo()
+    {
+        var config = Direct();
+        config.Enabled = false;
+
+        Make(config).Status().Should().Contain("IoT is off");
+    }
+}

@@ -292,6 +292,26 @@ public class IotDesiredFeatureTests
         device.Level.Should().Be(20);
     }
 
+    [Fact]
+    public void TheCounters_CountWhatWasAppliedRejectedIgnoredAndRefused()
+    {
+        var (controller, _, _) = Create();
+        _sink.Connect();
+
+        _sink.ReceiveShadow("update/delta", Delta(new { levels = new { dev1 = new { level = 70 } } }));
+        _sink.ReceiveShadow("update/delta", Delta(new { levels = new { dev1 = new { level = 700 } } }));
+        _sink.ReceiveShadow("update/delta", Delta(new { nobody = new { dev1 = new { level = 1 } } }));
+        _sink.ReceiveShadow("update/delta", "not json");
+        _sink.ReceiveShadow("update/rejected", new { code = 400, message = "bad" });
+        controller.FlushState();
+
+        controller.Counters.DesiredApplied.Should().Be(1);
+        controller.Counters.DesiredRejected.Should().Be(1);
+        controller.Counters.InboundIgnored.Should().Be(2);
+        controller.Counters.ShadowUpdatesRejected.Should().Be(1);
+        controller.Counters.ShadowUpdatesSent.Should().Be(2, "the full report at connect and the applied level");
+    }
+
     private sealed class ThrowingLevelFeature : IotDesiredFeature<LevelEntry>
     {
         public ThrowingLevelFeature(PepperDash.Essentials.Core.EssentialsDevice device)

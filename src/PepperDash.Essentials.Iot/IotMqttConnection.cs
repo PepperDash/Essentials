@@ -50,6 +50,18 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     private Task _run;
     private volatile bool _isConnected;
     private volatile IotCredentials _credentials;
+    private long _connections;
+    private long _messagesDropped;
+
+    /// <summary>
+    /// Connections made since the program started.
+    /// </summary>
+    public long Connections => Interlocked.Read(ref _connections);
+
+    /// <summary>
+    /// Messages dropped because the connection was down when they were published, or was lost before they were sent.
+    /// </summary>
+    public long MessagesDropped => Interlocked.Read(ref _messagesDropped);
 
     /// <inheritdoc />
     public string ThingName => _config.ThingName;
@@ -176,6 +188,7 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     {
         if (!_isConnected)
         {
+            Interlocked.Increment(ref _messagesDropped);
             _log.LogDebug("IoT not connected; publish to {topic} dropped", topic);
             return;
         }
@@ -290,6 +303,7 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
         }
         foreach (var topic in addedSince) _queue.Enqueue(Outgoing.ForSubscribe(topic));
         if (addedSince.Count > 0) _queued.Release(addedSince.Count);
+        Interlocked.Increment(ref _connections);
         var sender = Task.Run(() => SendAsync(client, session.Token));
         _log.LogInformation("IoT connected to {endpoint} as {thing}", Endpoint.Description, _config.ThingName);
         Raise(Connected, nameof(Connected));
@@ -323,6 +337,7 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
         }
 
         var dropped = DropQueued();
+        Interlocked.Add(ref _messagesDropped, dropped);
         var upFor = _utcNow() - connectedAt;
         _backoff.ConnectionEnded(upFor);
 

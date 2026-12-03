@@ -45,6 +45,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     private readonly IotFeatureController _features;
     private readonly Func<string, string> _readSecret;
     private readonly bool _enabled;
+    private readonly IotPushConfig _config;
     private volatile bool _programStopping;
 
     /// <summary>
@@ -96,6 +97,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
         _readSecret = readSecret ?? throw new ArgumentNullException(nameof(readSecret));
         config ??= new IotPushConfig();
         _enabled = config.Enabled;
+        _config = config;
         _connection = new IotMqttConnection(this, config, fileFolder, createClient, delay);
         IsConnectedFeedback = new BoolFeedback("isConnected", () => _connection.IsConnected);
 
@@ -128,6 +130,8 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
 
         IotConsole.AddCommand(s => IotConsole.Respond(Reload()), "iotreload",
             "Re-reads the IoT certificate and key from the secret store and reconnects");
+        IotConsole.AddCommand(s => IotConsole.Respond(Status()), "iotstatus",
+            "Shows the IoT mode, connection, thing name, enabled features and counters");
     }
 
     /// <inheritdoc />
@@ -197,6 +201,36 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
             return "IoT: not connecting." + string.Concat(problems.Select(p => Environment.NewLine + "  " + p));
 
         return $"IoT: certificate and key re-read from the {IotCredentials.ProviderKey} store; connecting to {_connection.Endpoint.Description}";
+    }
+
+    /// <summary>
+    /// The <c>iotstatus</c> console command: mode, connection state, thing name, enabled features and counters.
+    /// Never a secret.
+    /// </summary>
+    internal string Status()
+    {
+        var nl = Environment.NewLine;
+        if (!_enabled)
+            return $"IoT status ({Key}){nl}  IoT is off: enabled is false; nothing connects and no device is reported";
+
+        var state = _connection.IsConnected ? "connected" : _connection.IsRunning ? "connecting" : "not connecting (see the log)";
+        var features = _features.EnabledFeatureKeys;
+        var counters = _features.Counters;
+
+        return $"IoT status ({Key}){nl}"
+            + $"  Mode:        {(_config.IsDirectMode ? IotPushConfig.DirectMode : _config.IsCoreMode ? IotPushConfig.CoreMode : $"'{_config.Mode}' (not valid)")}{nl}"
+            + $"  Connection:  {state}{nl}"
+            + $"  Thing:       {ThingName}{nl}"
+            + $"  Features:    {(features.Count == 0 ? "none" : string.Join(", ", features))}{nl}"
+            + $"  Connections made:          {_connection.Connections}{nl}"
+            + $"  Messages dropped:          {_connection.MessagesDropped} (not connected, or lost with the connection){nl}"
+            + $"  Events sent:               {counters.EventsSent}{nl}"
+            + $"  Events dropped offline:    {counters.EventsDroppedOffline}{nl}"
+            + $"  Shadow updates sent:       {counters.ShadowUpdatesSent}{nl}"
+            + $"  Shadow updates rejected:   {counters.ShadowUpdatesRejected}{nl}"
+            + $"  Desired applied:           {counters.DesiredApplied}{nl}"
+            + $"  Desired rejected:          {counters.DesiredRejected}{nl}"
+            + $"  Inbound ignored:           {counters.InboundIgnored}";
     }
 
 

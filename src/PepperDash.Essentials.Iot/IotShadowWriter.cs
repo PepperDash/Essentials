@@ -20,6 +20,7 @@ internal sealed class IotShadowWriter : IDisposable
     private readonly IKeyed _logOwner;
     private readonly IIotSink _sink;
     private readonly IotShadow _shadow;
+    private readonly IotCounters _counters;
     private readonly TimeSpan _coalesceWindow;
     private readonly object _lock = new object();
     private readonly Timer _flushTimer;
@@ -42,7 +43,7 @@ internal sealed class IotShadowWriter : IDisposable
 
     private bool _flushScheduled;
 
-    public IotShadowWriter(IKeyed logOwner, IIotSink sink, IotShadow shadow, TimeSpan coalesceWindow)
+    public IotShadowWriter(IKeyed logOwner, IIotSink sink, IotShadow shadow, TimeSpan coalesceWindow, IotCounters counters = null)
     {
         if (!IotShadow.IsKnown(shadow))
             throw new ArgumentException($"shadow '{shadow?.Name}' is not one of the framework's shadows", nameof(shadow));
@@ -50,6 +51,7 @@ internal sealed class IotShadowWriter : IDisposable
         _logOwner = logOwner;
         _sink = sink;
         _shadow = shadow;
+        _counters = counters ?? new IotCounters();
         _coalesceWindow = coalesceWindow;
         _flushTimer = new Timer(_ => Flush(), null, Timeout.Infinite, Timeout.Infinite);
     }
@@ -194,6 +196,7 @@ internal sealed class IotShadowWriter : IDisposable
         }
 
         IotJson.Merge(_sent, reported);
+        _counters.ShadowUpdateSent();
     }
 
     private static JObject Section(JObject reported, string sectionKey)

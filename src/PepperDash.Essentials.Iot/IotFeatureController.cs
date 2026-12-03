@@ -68,6 +68,11 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     public string Key { get; }
 
     /// <summary>
+    /// What was sent, dropped and received, for <c>iotstatus</c>.
+    /// </summary>
+    public IotCounters Counters { get; } = new IotCounters();
+
+    /// <summary>
     /// The feature keys the processor switches on that exist in the registry, in registry order.
     /// </summary>
     public IReadOnlyList<string> EnabledFeatureKeys => _enabled.Select(e => e.FeatureKey).ToList();
@@ -199,7 +204,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
 
                 if (!_writers.ContainsKey(state.Shadow))
                 {
-                    _writers[state.Shadow] = new IotShadowWriter(this, _sink, state.Shadow, _coalesceWindow);
+                    _writers[state.Shadow] = new IotShadowWriter(this, _sink, state.Shadow, _coalesceWindow, Counters);
                     newShadow = state.Shadow;
                 }
             }
@@ -333,8 +338,10 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     {
         if (!_sink.IsConnected)
         {
+            // Not queued: the processor has no store for events while offline (decided 2026-12-02).
             this.LogWarning("IoT not connected; event {feature}.{event} from {device} dropped",
                 feature.FeatureKey, eventName, feature.Device.Key);
+            Counters.EventDroppedOffline();
             return;
         }
 
@@ -375,6 +382,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         try
         {
             _sink.Publish(topic, payload, IotLimits.Qos);
+            Counters.EventSent();
         }
         catch (Exception ex)
         {
@@ -407,6 +415,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
                 if (!_inboundTopics.TryGetValue(message.Topic ?? "", out target))
                 {
                     this.LogDebug("IoT message on {topic} ignored: not a topic of a shadow in use", message.Topic);
+                    Counters.Ignored();
                     return;
                 }
             }
@@ -416,6 +425,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
             if (document == null)
             {
                 this.LogWarning("IoT {shadow} {which} ignored: {problem}", shadow.Name, target.Which, problem);
+                Counters.Ignored();
                 return;
             }
 
@@ -446,6 +456,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
                 case IotShadowTopic.UpdateRejected:
                     this.LogError("IoT {shadow} update rejected by AWS: {code} {message}",
                         shadow.Name, document["code"], document["message"]);
+                    Counters.ShadowUpdateRejected();
                     break;
             }
         }
@@ -475,6 +486,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
             {
                 this.LogWarning("IoT {source} section {section} of {shadow} ignored: no feature uses it",
                     source, section.Name, shadow.Name);
+                Counters.Ignored();
                 continue;
             }
 
@@ -482,6 +494,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
             {
                 this.LogWarning("IoT {source} section {section} of {shadow} ignored: feature {feature} only reports",
                     source, section.Name, shadow.Name, owners[0].FeatureKey);
+                Counters.Ignored();
                 continue;
             }
 
@@ -489,6 +502,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
             {
                 this.LogWarning("IoT {source} section {section} of {shadow} ignored: not an object keyed by device",
                     source, section.Name, shadow.Name);
+                Counters.Ignored();
                 continue;
             }
 
@@ -499,6 +513,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
                 {
                     this.LogWarning("IoT {source} {section}.{device} of {shadow} ignored: no such device uses the feature",
                         source, section.Name, entry.Name, shadow.Name);
+                    Counters.Ignored();
                     continue;
                 }
 
@@ -512,6 +527,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         if (!(value is JObject entry))
         {
             this.LogWarning("IoT {source} for {key} ignored: not an object", source, feature.Key);
+            Counters.Rejected();
             return;
         }
 
@@ -520,6 +536,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         {
             this.LogWarning("IoT {source} for {key} ignored: {bytes} bytes, over the {limit}-byte shadow limit",
                 source, feature.Key, bytes, IotLimits.MaxShadowDocumentBytes);
+            Counters.Rejected();
             return;
         }
 
@@ -531,16 +548,19 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         catch (Exception ex)
         {
             this.LogError(ex, "IoT feature {key} failed to apply its {source}", feature.Key, source);
+            Counters.Rejected();
             return;
         }
 
         if (problem != null)
         {
             this.LogError("IoT {source} for {key} rejected: {problem}", source, feature.Key, problem);
+            Counters.Rejected();
             return;
         }
 
         this.LogInformation("IoT {source} applied for {key}", source, feature.Key);
+        Counters.Applied();
 
         // Report what the device now holds, so the delta clears.
         var current = SafeBuild(feature);
