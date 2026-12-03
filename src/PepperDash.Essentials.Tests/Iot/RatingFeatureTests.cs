@@ -10,7 +10,7 @@ namespace PepperDash.Essentials.Tests.Iot;
 /// <summary>A room that collects session ratings, raised by the test.</summary>
 internal sealed class RatedRoom : EssentialsDevice, IHasSessionFeedback
 {
-    public RatedRoom(string key) : base(key, "Room") { }
+    public RatedRoom(string key, string name = "Room") : base(key, name) { }
 
     public event EventHandler<SessionFeedbackEventArgs>? SessionFeedbackReceived;
 
@@ -73,7 +73,7 @@ public class RatingFeatureTests
         Guid.TryParse(sent.Payload["messageId"]!.Value<string>(), out _).Should().BeTrue();
         sent.Payload["timestamp"]!.ToString().Should().Be("2026-12-02T15:04:05.678Z");
         ShouldEqual(sent.Payload["data"]!, """
-            {"deviceKey":"room-1","rating":1,"context":"session","user":{"name":"Test User"},
+            {"deviceKey":"room-1","deviceName":"Room","rating":1,"context":"session","user":{"name":"Test User"},
              "receivedAt":"2026-12-02T15:00:00Z"}
             """);
     }
@@ -190,17 +190,33 @@ public class RatingFeatureTests
     }
 
     [Fact]
-    public void TwoRooms_EachSendTheirOwnDeviceKey()
+    public void TwoRooms_EachSendTheirOwnDeviceKeyAndName()
     {
-        var first = new RatedRoom("room-1");
-        var second = new RatedRoom("room-2");
+        var first = new RatedRoom("room-1", "Boardroom");
+        var second = new RatedRoom("room-2", "Huddle 2");
         var (sink, _) = Create(new EssentialsDevice[] { first, second });
 
         first.Rate(eSessionRating.Up);
         second.Rate(eSessionRating.Down);
 
         sink.Sent.Select(p => p.Payload["data"]!["deviceKey"]!.Value<string>()).Should().Equal("room-1", "room-2");
+        sink.Sent.Select(p => p.Payload["data"]!["deviceName"]!.Value<string>()).Should().Equal("Boardroom", "Huddle 2");
         sink.Sent.Select(p => p.Topic).Should().AllBe(Topic);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void ADeviceWithNoName_LeavesDeviceNameOut(string name)
+    {
+        var room = new RatedRoom("room-1", name);
+        var (sink, _) = Create(room);
+
+        room.Rate(eSessionRating.Up);
+
+        var data = SingleData(sink);
+        data["deviceKey"]!.Value<string>().Should().Be("room-1");
+        data.ContainsKey("deviceName").Should().BeFalse();
     }
 
     [Fact]
