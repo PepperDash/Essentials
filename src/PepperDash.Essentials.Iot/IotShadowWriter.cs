@@ -57,13 +57,13 @@ internal sealed class IotShadowWriter : IDisposable
     }
 
     /// <summary>
-    /// Queues an entry's current state. Sent at the end of the coalesce window as a partial update.
-    /// </summary>
-    /// <summary>
     /// The shadow this writer writes.
     /// </summary>
     public IotShadow Shadow => _shadow;
 
+    /// <summary>
+    /// Queues an entry's current state. Sent at the end of the coalesce window as a partial update.
+    /// </summary>
     public void Report(string sectionKey, string entryKey, JObject entry)
     {
         lock (_lock)
