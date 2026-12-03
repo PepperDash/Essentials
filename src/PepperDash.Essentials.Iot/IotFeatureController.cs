@@ -277,6 +277,13 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     /// </summary>
     private void UseShadow(IotShadow shadow)
     {
+        // Checked here so the log line never quotes the thing name: a config error may have put a key in it.
+        if (!IotLimits.IsValidThingName(_sink.ThingName))
+        {
+            this.LogError("IoT cannot subscribe to {shadow}: the iotpush thingName cannot be used in a topic", shadow.Name);
+            return;
+        }
+
         foreach (var which in IotTopics.Inbound)
         {
             string topic;

@@ -354,3 +354,50 @@ public class IotConfigCertificateTests : IDisposable
         WaitUntil(() => device.IsConnected, "connect");
     }
 }
+
+/// <summary>
+/// A key pasted into the iotpush config never reaches the log, even from the subscriptions made before any connection.
+/// </summary>
+// Serialized with the other tests that replace the global logger.
+[Collection(GlobalRoutingStateCollection.Name)]
+public sealed class IotConfigCertificateLogTests : IDisposable
+{
+    private sealed class CaptureSink : Serilog.Core.ILogEventSink
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<Serilog.Events.LogEvent> Events { get; } = new();
+        public void Emit(Serilog.Events.LogEvent logEvent) => Events.Enqueue(logEvent);
+    }
+
+    private readonly CaptureSink _log = new();
+    private IotPushDevice? _device;
+
+    public IotConfigCertificateLogTests()
+    {
+        PepperDash.Core.Debug.UpdateLoggerConfiguration(new Serilog.LoggerConfiguration().MinimumLevel.Verbose()
+            .Enrich.FromLogContext().WriteTo.Sink(_log));
+    }
+
+    public void Dispose()
+    {
+        _device?.StopConnection();
+        PepperDash.Core.Debug.UpdateLoggerConfiguration(new Serilog.LoggerConfiguration().MinimumLevel.Verbose());
+    }
+
+    [Fact]
+    public void A_key_in_the_thing_name_is_never_logged()
+    {
+        var properties = JObject.FromObject(Direct());
+        properties["thingName"] = PrivateKeyPem;
+        properties["features"] = new JArray("rating");
+
+        _device = new IotPushDevice("iot", "AWS IoT", properties.ToObject<IotPushConfig>()!, () => null!,
+            new FakeBroker().Create, (d, t) => Task.CompletedTask, new Secrets(rootCa: CaPem).Read);
+        _device.StartConnection().Should().BeFalse();
+        _device.Status();
+
+        var body = PrivateKeyPem.Split('\n')[1];
+        var rendered = _log.Events.Select(e => e.RenderMessage() + " " + e.Exception).ToList();
+        rendered.Should().Contain(line => line.Contains("thingName holds a certificate or key"));
+        rendered.Should().AllSatisfy(line => line.Should().NotContain(body).And.NotContain("BEGIN"));
+    }
+}
