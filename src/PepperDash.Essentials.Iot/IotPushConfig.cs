@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace PepperDash.Essentials.Iot;
 
@@ -12,7 +14,8 @@ namespace PepperDash.Essentials.Iot;
 /// <para>
 /// No certificate, key or root CA is in config, as a value or a reference: they are read only from the encrypted
 /// secret store (<see cref="IotCredentials"/>). The only certificate-related setting is <see cref="CoreCaFile"/>, the
-/// public CA of the site core's broker.
+/// public CA of the site core's broker. A <c>certificate</c>, <c>privateKey</c> or <c>rootCa</c> property, or any
+/// value that looks like PEM, is a config error (<see cref="Validate"/>): nothing connects until it is removed.
 /// </para>
 /// <para>Key names are provisional until the team settles the config shape.</para>
 /// </remarks>
@@ -93,6 +96,23 @@ public class IotPushConfig
     public string CoreCaFile { get; set; }
 
     /// <summary>
+    /// Property names that would hold a certificate or key. Never allowed in the config, at any depth, case ignored.
+    /// </summary>
+    internal static readonly IReadOnlyList<string> CredentialPropertyNames = new[] { "certificate", "privateKey", "rootCa" };
+
+    /// <summary>
+    /// What marks a value as PEM.
+    /// </summary>
+    private const string PemMarker = "-----BEGIN";
+
+    /// <summary>
+    /// Every property in the config that no other member reads, kept so <see cref="Validate"/> can refuse a certificate
+    /// or key put there.
+    /// </summary>
+    [JsonExtensionData]
+    private IDictionary<string, JToken> _otherProperties = new Dictionary<string, JToken>();
+
+    /// <summary>
     /// Whether <see cref="Mode"/> is <c>core</c>. Case is ignored.
     /// </summary>
     [JsonIgnore]
@@ -109,6 +129,10 @@ public class IotPushConfig
     /// </summary>
     public IReadOnlyList<string> Validate()
     {
+        // First, and alone: the other checks quote values, and a value that holds a key must never reach the log.
+        var credentials = CredentialProblems();
+        if (credentials.Count > 0) return credentials;
+
         var problems = new List<string>();
 
         if (string.IsNullOrWhiteSpace(ThingName))
@@ -137,6 +161,71 @@ public class IotPushConfig
 
         return problems;
     }
+
+    /// <summary>
+    /// Whether any property holds, or is named for, a certificate or key. Such a config's values are never shown.
+    /// </summary>
+    internal bool HoldsCredentials => CredentialProblems().Count > 0;
+
+    /// <summary>
+    /// One message per property that holds, or is named for, a certificate or key. Names the property, never its value.
+    /// </summary>
+    private IReadOnlyList<string> CredentialProblems()
+    {
+        var found = new List<string>();
+
+        var known = new (string Name, string Value)[]
+        {
+            ("thingName", ThingName), ("mode", Mode), ("endpoint", Endpoint), ("coreHost", CoreHost), ("coreCaFile", CoreCaFile),
+        };
+        foreach (var (name, value) in known)
+            if (LooksLikePem(value)) found.Add(name);
+
+        if (Features != null)
+        {
+            for (var i = 0; i < Features.Count; i++)
+                if (LooksLikePem(Features[i])) found.Add($"features[{i}]");
+        }
+
+        if (_otherProperties != null)
+        {
+            foreach (var property in _otherProperties)
+                FindCredentials(property.Key, property.Value, property.Key, found);
+        }
+
+        return found
+            .Distinct(StringComparer.Ordinal)
+            .Select(path => $"{path} holds a certificate or key, or is named for one: the device certificate, its key " +
+                $"and the root CA are read only from the {IotCredentials.ProviderKey} store; remove {path} from the iotpush config")
+            .ToList();
+    }
+
+    private static void FindCredentials(string name, JToken value, string path, List<string> found)
+    {
+        if (name != null && CredentialPropertyNames.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            found.Add(path);
+            return;
+        }
+
+        switch (value)
+        {
+            case JObject json:
+                foreach (var property in json.Properties())
+                    FindCredentials(property.Name, property.Value, $"{path}.{property.Name}", found);
+                break;
+            case JArray array:
+                for (var i = 0; i < array.Count; i++)
+                    FindCredentials(null, array[i], $"{path}[{i}]", found);
+                break;
+            case JValue scalar when scalar.Type == JTokenType.String:
+                if (LooksLikePem((string)scalar)) found.Add(path);
+                break;
+        }
+    }
+
+    private static bool LooksLikePem(string value) =>
+        value != null && value.IndexOf(PemMarker, StringComparison.Ordinal) >= 0;
 
     private static bool IsHostOnly(string host) =>
         !string.IsNullOrWhiteSpace(host) && host.Trim() == host && host.IndexOfAny(new[] { ':', '/', ' ' }) < 0;

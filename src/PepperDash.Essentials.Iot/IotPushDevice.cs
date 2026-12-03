@@ -223,11 +223,15 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
         var features = _features.EnabledFeatureKeys;
         var counters = _features.Counters;
 
+        // A config that holds a certificate or key shows none of its values: one of them may be the key.
+        const string hidden = "not shown: the iotpush config holds a certificate or key (see the log)";
+        var holdsCredentials = _config.HoldsCredentials;
+
         return $"IoT status ({Key}){nl}"
-            + $"  Mode:        {(_config.IsDirectMode ? IotPushConfig.DirectMode : _config.IsCoreMode ? IotPushConfig.CoreMode : $"'{_config.Mode}' (not valid)")}{nl}"
+            + $"  Mode:        {(_config.IsDirectMode ? IotPushConfig.DirectMode : _config.IsCoreMode ? IotPushConfig.CoreMode : "not valid (see the log)")}{nl}"
             + $"  Connection:  {state}{nl}"
-            + $"  Endpoint:    {EndpointForStatus()}{nl}"
-            + $"  Thing:       {ThingName}{nl}"
+            + $"  Endpoint:    {(holdsCredentials ? hidden : EndpointForStatus())}{nl}"
+            + $"  Thing:       {(holdsCredentials ? hidden : ThingName)}{nl}"
             + $"  Credentials: {(_credentialsLoaded ? "yes" : "no")} (certificate and key loaded from the {IotCredentials.ProviderKey} store){nl}"
             + $"  Features:    {(features.Count == 0 ? "none" : string.Join(", ", features))}{nl}"
             + $"  Connections made:          {_connection.Connections}{nl}"
