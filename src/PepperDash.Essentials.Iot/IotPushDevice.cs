@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using PepperDash.Core.Logging;
 using PepperDash.Essentials.Core;
 using PepperDash.Essentials.Core.DeviceTypeInterfaces;
+using PdCore = PepperDash.Core.Abstractions;
 
 namespace PepperDash.Essentials.Iot;
 
@@ -47,6 +48,11 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     private readonly bool _enabled;
     private readonly IotPushConfig _config;
     private volatile bool _programStopping;
+
+    /// <summary>
+    /// Whether the last read of the secret store gave a certificate and key that can be used. For <c>iotstatus</c>.
+    /// </summary>
+    private volatile bool _credentialsLoaded;
 
     /// <summary>
     /// The processor's AWS IoT thing name; also the MQTT client ID.
@@ -129,10 +135,13 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
             _connection.Stop(StopTimeout);
         });
 
+        // iotreload drops and remakes the connection: administrator only. iotstatus only reads: operator.
         IotConsole.AddCommand(s => IotConsole.Respond(Reload()), "iotreload",
-            "Re-reads the IoT certificate and key from the secret store and reconnects");
+            "Re-reads the IoT certificate and key from the secret store and reconnects",
+            PdCore.ConsoleAccessLevel.AccessAdministrator);
         IotConsole.AddCommand(s => IotConsole.Respond(Status()), "iotstatus",
-            "Shows the IoT mode, connection, thing name, enabled features and counters");
+            "Shows IoT mode, connection, endpoint, credentials, features, counters",
+            PdCore.ConsoleAccessLevel.AccessOperator);
     }
 
     /// <inheritdoc />
@@ -163,6 +172,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
         }
 
         var credentials = IotCredentials.Read(_readSecret, out problems);
+        _credentialsLoaded = credentials != null;
         if (credentials == null)
         {
             foreach (var problem in problems) this.LogError("IoT credentials: {problem}", problem);
@@ -182,7 +192,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     }
 
     /// <summary>
-    /// The <c>iotreload</c> console command: re-reads the credentials from the secret store, drops the connection and
+    /// The <c>iotreload</c> console command (administrator only): re-reads the credentials from the secret store, drops the connection and
     /// connects again with them. When they cannot be used it stays disconnected. The answer never holds a secret value.
     /// </summary>
     internal string Reload()
@@ -200,8 +210,8 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     }
 
     /// <summary>
-    /// The <c>iotstatus</c> console command: mode, connection state, thing name, enabled features and counters.
-    /// Never a secret.
+    /// The <c>iotstatus</c> console command: mode, connection state, endpoint host and port, thing name, whether the
+    /// certificate and key loaded (yes or no), enabled features and counters. Never a secret.
     /// </summary>
     internal string Status()
     {
@@ -216,7 +226,9 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
         return $"IoT status ({Key}){nl}"
             + $"  Mode:        {(_config.IsDirectMode ? IotPushConfig.DirectMode : _config.IsCoreMode ? IotPushConfig.CoreMode : $"'{_config.Mode}' (not valid)")}{nl}"
             + $"  Connection:  {state}{nl}"
+            + $"  Endpoint:    {EndpointForStatus()}{nl}"
             + $"  Thing:       {ThingName}{nl}"
+            + $"  Credentials: {(_credentialsLoaded ? "yes" : "no")} (certificate and key loaded from the {IotCredentials.ProviderKey} store){nl}"
             + $"  Features:    {(features.Count == 0 ? "none" : string.Join(", ", features))}{nl}"
             + $"  Connections made:          {_connection.Connections}{nl}"
             + $"  Messages dropped:          {_connection.MessagesDropped} (not connected, or lost with the connection){nl}"
@@ -229,6 +241,17 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
             + $"  Inbound ignored:           {counters.InboundIgnored}";
     }
 
+
+    /// <summary>
+    /// <c>host:port</c> of the endpoint in use, or the one the config names before the first connection. Says so when
+    /// the config cannot be used.
+    /// </summary>
+    private string EndpointForStatus()
+    {
+        var endpoint = _connection.Endpoint;
+        if (endpoint == null && _config.Validate().Count == 0) endpoint = IotEndpoint.From(_config);
+        return endpoint == null ? "not set: the iotpush config cannot be used (see the log)" : $"{endpoint.Host}:{endpoint.Port}";
+    }
 
     /// <summary>
     /// For tests: stop and wait for the disconnect.
