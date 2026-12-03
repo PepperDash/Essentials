@@ -222,4 +222,135 @@ public class IotPushConfigTests
         iot.IsConnected.Should().BeFalse();
         iot.Should().BeAssignableTo<Core.DeviceTypeInterfaces.IIotPushController>();
     }
+
+    private const string PemBody = "c2VjcmV0LWtleS1ib2R5";
+    private const string Pem = "-----BEGIN RSA PRIVATE KEY-----\n" + PemBody + "\n-----END RSA PRIVATE KEY-----";
+
+    private static IotPushConfig Parse(JObject properties) => properties.ToObject<IotPushConfig>()!;
+
+    private static JObject DirectJson() => JObject.Parse($@"{{
+        ""thingName"": ""{ThingName}"",
+        ""mode"": ""direct"",
+        ""endpoint"": ""{Endpoint}""
+    }}");
+
+    [Theory]
+    [InlineData("certificate")]
+    [InlineData("privateKey")]
+    [InlineData("rootCa")]
+    [InlineData("PrivateKey")]
+    public void A_certificate_or_key_property_is_a_config_error_naming_it_without_its_value(string name)
+    {
+        var json = DirectJson();
+        json[name] = "not-even-pem-" + PemBody;
+
+        var problems = Parse(json).Validate();
+
+        problems.Should().ContainSingle().Which.Should().StartWith($"{name} holds a certificate or key")
+            .And.Contain("CrestronSecureSecrets store").And.NotContain(PemBody);
+    }
+
+    [Fact]
+    public void A_pem_value_in_a_known_property_is_a_config_error_and_its_value_is_never_quoted()
+    {
+        var json = DirectJson();
+        json["thingName"] = Pem;
+        json["endpoint"] = Pem;
+
+        var problems = Parse(json).Validate();
+
+        problems.Should().HaveCount(2);
+        problems.Should().Contain(p => p.StartsWith("thingName holds a certificate or key"));
+        problems.Should().Contain(p => p.StartsWith("endpoint holds a certificate or key"));
+        problems.Should().AllSatisfy(p => p.Should().NotContain(PemBody).And.NotContain("BEGIN"));
+    }
+
+    [Fact]
+    public void A_pem_value_anywhere_else_is_a_config_error_naming_its_path()
+    {
+        var json = DirectJson();
+        json["features"] = new JArray("comm-status", Pem);
+        json["extra"] = new JObject { ["nested"] = new JArray(new JObject { ["pem"] = Pem }) };
+        json["settings"] = new JObject { ["rootCA"] = new JObject { ["file"] = "ca.pem" } };
+
+        var problems = Parse(json).Validate();
+
+        problems.Select(p => p.Split(' ')[0]).Should().BeEquivalentTo("features[1]", "extra.nested[0].pem", "settings.rootCA");
+        problems.Should().AllSatisfy(p => p.Should().NotContain(PemBody));
+    }
+
+    [Fact]
+    public void A_core_ca_file_path_is_still_allowed()
+    {
+        var config = Parse(JObject.Parse($@"{{
+            ""thingName"": ""{ThingName}"",
+            ""mode"": ""core"",
+            ""coreHost"": ""{CoreHost}"",
+            ""coreCaFile"": ""iot/core-ca.pem"",
+            ""note"": ""the core CA is a file; the device certificate is in the secret store""
+        }}"));
+
+        config.Validate().Should().BeEmpty();
+    }
+}
+
+/// <summary>
+/// A certificate or key left in the iotpush config stops the connection until it is removed, and is never logged.
+/// </summary>
+public class IotConfigCertificateTests : IDisposable
+{
+    private readonly FakeBroker _broker = new();
+    private readonly List<IotPushDevice> _devices = new();
+
+    public void Dispose()
+    {
+        foreach (var device in _devices) device.StopConnection();
+    }
+
+    private IotPushDevice Build(JObject properties)
+    {
+        var device = new IotPushDevice("iot", "AWS IoT", properties.ToObject<IotPushConfig>()!, () => null!,
+            _broker.Create, (d, t) => Task.CompletedTask, new Secrets(rootCa: CaPem).Read);
+        _devices.Add(device);
+        return device;
+    }
+
+    [Fact]
+    public void With_a_certificate_in_the_config_nothing_connects()
+    {
+        var properties = JObject.FromObject(Direct());
+        properties["certificate"] = CertificatePem;
+
+        var device = Build(properties);
+
+        device.StartConnection().Should().BeFalse();
+        Thread.Sleep(50);
+        _broker.Attempts.Should().BeEmpty();
+        device.Status().Should().NotContain("BEGIN").And.NotContain(CertificatePem.Split('\n')[1]);
+    }
+
+    [Fact]
+    public void With_a_key_in_the_thing_name_iotstatus_shows_no_config_value()
+    {
+        var properties = JObject.FromObject(Direct());
+        properties["thingName"] = PrivateKeyPem;
+        properties["mode"] = PrivateKeyPem;
+
+        var device = Build(properties);
+        device.StartConnection().Should().BeFalse();
+
+        var status = device.Status();
+        status.Should().Contain("Thing:       not shown: the iotpush config holds a certificate or key")
+            .And.Contain("Mode:        not valid").And.NotContain("BEGIN").And.NotContain(PrivateKeyPem.Split('\n')[1]);
+    }
+
+    [Fact]
+    public void Once_it_is_removed_the_device_connects()
+    {
+        _broker.Succeed();
+        var device = Build(JObject.FromObject(Direct()));
+
+        device.StartConnection().Should().BeTrue();
+        WaitUntil(() => device.IsConnected, "connect");
+    }
 }
