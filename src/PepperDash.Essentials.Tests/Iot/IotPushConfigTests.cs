@@ -11,10 +11,12 @@ namespace PepperDash.Essentials.Tests.Iot;
 public class IotPushConfigTests
 {
     [Fact]
-    public void Defaults_are_direct_mode_and_port_443()
+    public void Defaults_are_enabled_no_features_direct_mode_and_port_443()
     {
         var config = new JObject { ["thingName"] = ThingName }.ToObject<IotPushConfig>()!;
 
+        config.Enabled.Should().BeTrue();
+        config.Features.Should().BeEmpty();
         config.Mode.Should().Be("direct");
         config.IsDirectMode.Should().BeTrue();
         config.CorePort.Should().Be(443);
@@ -174,6 +176,29 @@ public class IotPushConfigTests
         Thread.Sleep(50);
         broker.Attempts.Should().BeEmpty();
         emptyStore.Reads.Should().BeEquivalentTo("iot.device.cert", "iot.device.key", "iot.rootca");
+    }
+
+    [Fact]
+    public void Parses_enabled_and_the_features_list()
+    {
+        var config = JObject.Parse(@"{ ""enabled"": false, ""features"": [ ""comm-status"", ""rating"" ] }").ToObject<IotPushConfig>()!;
+
+        config.Enabled.Should().BeFalse();
+        config.Features.Should().Equal("comm-status", "rating");
+    }
+
+    [Fact]
+    public void Factory_builds_a_disabled_iotpush_device_from_enabled_false_alone()
+    {
+        var device = new IotPushDeviceFactory().BuildDevice(new DeviceConfig
+        {
+            Key = "iot",
+            Name = "AWS IoT",
+            Type = "iotpush",
+            Properties = JObject.Parse(@"{ ""enabled"": false }"),
+        });
+
+        device.Should().BeOfType<IotPushDevice>().Which.Enabled.Should().BeFalse();
     }
 
     [Fact]

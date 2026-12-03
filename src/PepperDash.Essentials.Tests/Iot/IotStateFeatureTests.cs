@@ -16,8 +16,8 @@ public class IotStateFeatureTests
     {
         var sink = new FakeSink();
         var device = new ReadingDevice("dev1");
-        var controller = IotTest.Controller(sink, new[] { IotTest.Config("dev1", IotTest.OptIn("reading")) },
-            coalesceWindow: coalesceWindow);
+        var controller = IotTest.Controller(sink, new[] { IotTest.Config("dev1", null) },
+            coalesceWindow: coalesceWindow, features: new[] { "reading" });
         controller.AddFeaturesForDevice(device);
         return (sink, controller, device, (ReadingStateFeature)controller.Features.Single());
     }
@@ -217,7 +217,7 @@ public class IotStateFeatureTests
     {
         var sink = new FakeSink();
         var keys = new[] { "dev1", "dev2", "dev3" };
-        var controller = IotTest.Controller(sink, keys.Select(k => IotTest.Config(k, IotTest.OptIn("reading"))));
+        var controller = IotTest.Controller(sink, keys.Select(k => IotTest.Config(k, null)), features: new[] { "reading" });
         foreach (var key in keys)
         {
             var device = new ReadingDevice(key);
@@ -234,7 +234,7 @@ public class IotStateFeatureTests
     public void AFeatureAddedWhileConnected_SendsItsStateWithoutWaitingForTheNextConnect()
     {
         var sink = new FakeSink();
-        var controller = IotTest.Controller(sink, new[] { IotTest.Config("dev1", IotTest.OptIn("reading")) });
+        var controller = IotTest.Controller(sink, new[] { IotTest.Config("dev1", null) }, features: new[] { "reading" });
         sink.Connect();
         var device = new ReadingDevice("dev1");
         device.Set(4);

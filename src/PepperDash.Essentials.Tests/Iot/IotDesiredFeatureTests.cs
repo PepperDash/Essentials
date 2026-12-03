@@ -18,7 +18,7 @@ public class IotDesiredFeatureTests
 
     private (IotFeatureController Controller, LevelDevice Device, LevelDesiredFeature Feature) Create(string key = "dev1")
     {
-        var controller = IotTest.Controller(_sink, new[] { IotTest.Config(key, IotTest.OptIn("level")) },
+        var controller = IotTest.Controller(_sink, new[] { IotTest.Config(key, null) },
             new[] { IotTest.LevelEntry, IotTest.ReadingEntry });
         var device = new LevelDevice(key);
         controller.AddFeaturesForDevice(device);
@@ -30,7 +30,7 @@ public class IotDesiredFeatureTests
     [Fact]
     public void NoFeatureOnAShadow_NoSubscriptions()
     {
-        var controller = IotTest.Controller(_sink, new[] { IotTest.Config("dev1", IotTest.OptIn("level")) },
+        var controller = IotTest.Controller(_sink, new[] { IotTest.Config("dev1", null) },
             new[] { IotTest.LevelEntry });
 
         controller.AddFeaturesForDevice(new ReadingDevice("dev1"));
@@ -42,7 +42,7 @@ public class IotDesiredFeatureTests
     public void TheFirstFeatureOnAShadow_SubscribesToItsFiveInboundTopicsOnce()
     {
         var controller = IotTest.Controller(_sink,
-            new[] { IotTest.Config("dev1", IotTest.OptIn("level")), IotTest.Config("dev2", IotTest.OptIn("level")) },
+            new[] { IotTest.Config("dev1", null), IotTest.Config("dev2", null) },
             new[] { IotTest.LevelEntry });
 
         controller.AddFeaturesForDevice(new LevelDevice("dev1"));
@@ -117,7 +117,7 @@ public class IotDesiredFeatureTests
     public void EachFeature_GetsOnlyItsOwnDevicesEntry()
     {
         var controller = IotTest.Controller(_sink,
-            new[] { IotTest.Config("dev1", IotTest.OptIn("level")), IotTest.Config("dev2", IotTest.OptIn("level")) },
+            new[] { IotTest.Config("dev1", null), IotTest.Config("dev2", null) },
             new[] { IotTest.LevelEntry });
         var dev1 = new LevelDevice("dev1");
         var dev2 = new LevelDevice("dev2");
@@ -145,7 +145,7 @@ public class IotDesiredFeatureTests
     [Fact]
     public void ASectionOwnedByAStateFeature_IsIgnored()
     {
-        var controller = IotTest.Controller(_sink, new[] { IotTest.Config("dev1", IotTest.OptIn("reading")) },
+        var controller = IotTest.Controller(_sink, new[] { IotTest.Config("dev1", null) },
             new[] { IotTest.ReadingEntry });
         var device = new ReadingDevice("dev1");
         controller.AddFeaturesForDevice(device);
@@ -211,7 +211,7 @@ public class IotDesiredFeatureTests
     public void AFeatureThatThrowsWhileApplying_DoesNotStopTheNextMessage()
     {
         var throwing = new IotFeatureFactoryEntry(typeof(ITestLevel), "level", d => new ThrowingLevelFeature(d));
-        var controller = IotTest.Controller(_sink, new[] { IotTest.Config("dev1", IotTest.OptIn("level")) }, new[] { throwing });
+        var controller = IotTest.Controller(_sink, new[] { IotTest.Config("dev1", null) }, new[] { throwing });
         controller.AddFeaturesForDevice(new LevelDevice("dev1"));
         _sink.Connect();
 
@@ -252,7 +252,7 @@ public class IotDesiredFeatureTests
     [Fact]
     public void TheSizeCheck_CountsDesiredAsLastSeenFromTheCloud()
     {
-        var controller = IotTest.Controller(_sink, new[] { IotTest.Config("dev1", IotTest.OptIn("reading")) },
+        var controller = IotTest.Controller(_sink, new[] { IotTest.Config("dev1", null) },
             new[] { IotTest.ReadingEntry, IotTest.LevelEntry });
         var device = new ReadingDevice("dev1");
         controller.AddFeaturesForDevice(device);
@@ -276,8 +276,8 @@ public class IotDesiredFeatureTests
     [Fact]
     public void ByDefault_InboundIsHandledOffTheReceiveThread_InArrivalOrder()
     {
-        var configs = new[] { IotTest.Config("dev1", IotTest.OptIn("level")) };
-        var controller = new IotFeatureController("iot", _sink, new[] { IotTest.LevelEntry },
+        var configs = new[] { IotTest.Config("dev1", null) };
+        var controller = new IotFeatureController("iot", _sink, new[] { "level" }, new[] { IotTest.LevelEntry },
             key => configs.FirstOrDefault(c => c.Key == key)!, TimeSpan.FromHours(1), () => IotTest.Now);
         var device = new LevelDevice("dev1");
         controller.AddFeaturesForDevice(device);

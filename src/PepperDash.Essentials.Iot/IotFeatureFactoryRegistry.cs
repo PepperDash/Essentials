@@ -15,7 +15,8 @@ internal sealed class IotFeatureFactoryEntry
     public Type InterfaceType { get; }
 
     /// <summary>
-    /// The feature's name. A device opts in to the feature by listing this key in its config.
+    /// The feature's name. The processor switches the feature on by listing this key in the <c>iotpush</c> device's
+    /// <c>features</c>.
     /// </summary>
     public string FeatureKey { get; }
 

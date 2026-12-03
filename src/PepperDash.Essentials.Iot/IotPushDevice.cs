@@ -16,6 +16,9 @@ namespace PepperDash.Essentials.Iot;
 /// <c>properties.iot</c> are reported through the features they qualify for; nothing else can publish.
 /// </summary>
 /// <remarks>
+/// With <c>enabled</c> false the device does nothing: no secret is read, nothing connects and no feature is created
+/// for any device, whatever the rest of the config holds. Each device is reported by every feature in
+/// <c>features</c> it qualifies for, unless its own <c>iot.enabled</c> is false.
 /// The device certificate, its key and the optional root CA are read only from the encrypted secret store
 /// (<see cref="IotCredentials"/>), at program start and by the <c>iotreload</c> console command. When the certificate
 /// or key is missing nothing connects.
@@ -27,6 +30,8 @@ namespace PepperDash.Essentials.Iot;
     ""type"": ""iotpush"",
     ""group"": ""iot"",
     ""properties"": {
+        ""enabled"": true,
+        ""features"": [],
         ""thingName"": ""<env>-ggv2-<companyId>-<deviceId>"",
         ""mode"": ""direct"",
         ""endpoint"": ""<prefix>-ats.iot.<region>.amazonaws.com""
@@ -39,6 +44,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     private readonly IotMqttConnection _connection;
     private readonly IotFeatureController _features;
     private readonly Func<string, string> _readSecret;
+    private readonly bool _enabled;
     private volatile bool _programStopping;
 
     /// <summary>
@@ -88,7 +94,9 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
         : base(key, name)
     {
         _readSecret = readSecret ?? throw new ArgumentNullException(nameof(readSecret));
-        _connection = new IotMqttConnection(this, config ?? new IotPushConfig(), fileFolder, createClient, delay);
+        config ??= new IotPushConfig();
+        _enabled = config.Enabled;
+        _connection = new IotMqttConnection(this, config, fileFolder, createClient, delay);
         IsConnectedFeedback = new BoolFeedback("isConnected", () => _connection.IsConnected);
 
         _connection.Connected += (s, e) =>
@@ -102,8 +110,15 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
             Disconnected?.Invoke(this, EventArgs.Empty);
         };
 
-        // Subscribed after the handlers above, so the feedback is current before the full report goes out.
-        _features = new IotFeatureController(key, this);
+        if (_enabled)
+        {
+            // Subscribed after the handlers above, so the feedback is current before the full report goes out.
+            _features = new IotFeatureController(key, this, config.Features);
+        }
+        else
+        {
+            this.LogInformation("IoT is off for this processor ({key} has enabled false): nothing connects and no device is reported", key);
+        }
 
         IotProgramStop.Subscribe(() =>
         {
@@ -116,7 +131,17 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     }
 
     /// <inheritdoc />
-    public void AddFeaturesForDevice(EssentialsDevice device) => _features.AddFeaturesForDevice(device);
+    public void AddFeaturesForDevice(EssentialsDevice device) => _features?.AddFeaturesForDevice(device);
+
+    /// <summary>
+    /// Whether IoT is on for this processor (the device's <c>enabled</c>).
+    /// </summary>
+    public bool Enabled => _enabled;
+
+    /// <summary>
+    /// For tests: the feature controller, null when IoT is off.
+    /// </summary>
+    internal IotFeatureController Features => _features;
 
     /// <summary>
     /// Starts connecting once every device has been activated and has had its features added.
@@ -131,6 +156,12 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
 
     private bool StartConnection(out IReadOnlyList<string> problems)
     {
+        if (!_enabled)
+        {
+            problems = new[] { $"IoT is off: {Key} has enabled false" };
+            return false;
+        }
+
         var credentials = IotCredentials.Read(_readSecret, out problems);
         if (credentials == null)
         {
@@ -157,6 +188,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     internal string Reload()
     {
         if (_programStopping) return "IoT: the program is stopping; nothing reloaded";
+        if (!_enabled) return $"IoT is off: {Key} has enabled false; nothing reloaded";
 
         this.LogInformation("IoT reload: re-reading the certificate and key from the {store} store", IotCredentials.ProviderKey);
         _connection.Stop(StopTimeout);

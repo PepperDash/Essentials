@@ -1,19 +1,19 @@
-using System;
-using System.Collections.Generic;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using PepperDash.Essentials.Core.Config;
+using PepperDash.Essentials.Core.DeviceTypeInterfaces;
 
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// A device's IoT opt-in, read from <c>properties.iot</c> of its config. Nothing is reported unless the device is
-/// enabled and lists the feature.
+/// A device's one IoT switch, read from <c>properties.iot.enabled</c> of its config. A device is reported by every
+/// feature the processor switches on (the <c>iotpush</c> device's <c>features</c>) that it qualifies for, unless this
+/// is false.
 /// </summary>
 /// <example>
 /// <code>
 /// "properties": {
-///     "iot": { "enabled": true, "features": [ "comm-status" ] }
+///     "iot": { "enabled": false }
 /// }
 /// </code>
 /// </example>
@@ -21,36 +21,19 @@ namespace PepperDash.Essentials.Iot;
 internal sealed class IotDeviceConfig
 {
     /// <summary>
-    /// The key under the device's <c>properties</c>.
-    /// </summary>
-    public const string PropertyName = "iot";
-
-    /// <summary>
-    /// Per-device opt-in. Default false.
+    /// False drops the device from IoT. Default true.
     /// </summary>
     [JsonProperty("enabled")]
-    public bool Enabled { get; set; }
+    public bool Enabled { get; set; } = true;
 
     /// <summary>
-    /// Per-feature opt-in: the feature keys to report for this device.
-    /// </summary>
-    [JsonProperty("features")]
-    public List<string> Features { get; set; } = new List<string>();
-
-    /// <summary>
-    /// Reads the opt-in from a device's config. Not enabled when the config or the section is missing.
+    /// Reads the switch from a device's config. Enabled when the config or the section is missing.
     /// </summary>
     public static IotDeviceConfig From(DeviceConfig config)
     {
-        if (!(config?.Properties is JObject properties) || !(properties[PropertyName] is JObject section))
+        if (!(config?.Properties is JObject properties) || !(properties[IotDeviceSettings.PropertyName] is JObject section))
             return new IotDeviceConfig();
 
         return section.ToObject<IotDeviceConfig>() ?? new IotDeviceConfig();
     }
-
-    /// <summary>
-    /// Whether the device opted in to the feature.
-    /// </summary>
-    public bool Includes(string featureKey) =>
-        Enabled && Features != null && Features.Exists(f => string.Equals(f, featureKey, StringComparison.Ordinal));
 }

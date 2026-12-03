@@ -15,7 +15,7 @@ public class IotEventFeatureTests
     {
         var sink = new FakeSink();
         var device = new ReadingDevice("dev1");
-        var controller = IotTest.Controller(sink, new[] { IotTest.Config("dev1", IotTest.OptIn("button")) });
+        var controller = IotTest.Controller(sink, new[] { IotTest.Config("dev1", null) }, features: new[] { "button" });
         controller.AddFeaturesForDevice(device);
         if (connected) sink.Connect();
         return (sink, device, (ButtonEventFeature)controller.Features.Single());

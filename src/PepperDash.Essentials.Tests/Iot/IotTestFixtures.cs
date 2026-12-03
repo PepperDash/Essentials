@@ -248,7 +248,10 @@ internal static class IotTest
 
     public static readonly DateTime Now = new(2026, 12, 2, 15, 4, 5, 678, DateTimeKind.Utc);
 
-    /// <summary>Device config with <c>properties.iot</c> set, or no iot section when <paramref name="iot"/> is null.</summary>
+    /// <summary>
+    /// Device config with <c>properties.iot</c> set, or no iot section when <paramref name="iot"/> is null (the device
+    /// is then reported by every feature the processor switches on).
+    /// </summary>
     public static DeviceConfig Config(string key, object? iot) => new()
     {
         Key = key,
@@ -257,19 +260,27 @@ internal static class IotTest
         Properties = iot == null ? new JObject() : new JObject { ["iot"] = JToken.FromObject(iot) },
     };
 
-    public static object OptIn(params string[] features) => new { enabled = true, features };
+    /// <summary><c>"iot": { "enabled": false }</c>: the device is dropped from IoT.</summary>
+    public static object Off => new { enabled = false };
 
+    /// <summary>
+    /// A controller over a fake sink. <paramref name="features"/> is the processor's features list; by default every
+    /// feature in <paramref name="entries"/> is switched on.
+    /// </summary>
     public static IotFeatureController Controller(
         FakeSink sink,
         IEnumerable<DeviceConfig> configs,
         IEnumerable<IotFeatureFactoryEntry>? entries = null,
-        TimeSpan? coalesceWindow = null)
+        TimeSpan? coalesceWindow = null,
+        IEnumerable<string>? features = null)
     {
         var byKey = configs.ToDictionary(c => c.Key, StringComparer.OrdinalIgnoreCase);
+        var registry = (entries ?? new[] { ReadingEntry, ButtonEntry }).ToList();
         return new IotFeatureController(
             "iot",
             sink,
-            entries ?? new[] { ReadingEntry, ButtonEntry },
+            features ?? registry.Select(e => e.FeatureKey),
+            registry,
             key => byKey.TryGetValue(key, out var c) ? c : null!,
             coalesceWindow ?? TimeSpan.FromHours(1),
             () => Now,

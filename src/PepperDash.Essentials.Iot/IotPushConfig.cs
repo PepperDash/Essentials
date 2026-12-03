@@ -5,7 +5,8 @@ using Newtonsoft.Json;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// Properties of the <c>iotpush</c> device: where the processor's MQTT connection goes.
+/// Properties of the <c>iotpush</c> device: whether IoT is on for this processor, which features it reports, and
+/// where the MQTT connection goes.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -36,6 +37,20 @@ public class IotPushConfig
     /// The other Greengrass broker port <see cref="CorePort"/> may be.
     /// </summary>
     public const int MqttTlsPort = 8883;
+
+    /// <summary>
+    /// IoT for the whole processor. False: nothing connects, no feature is created and no device is reported, and
+    /// nothing else in the config needs to be valid. Default true.
+    /// </summary>
+    [JsonProperty("enabled")]
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// The features this processor reports, by feature key. Every device that qualifies for a listed feature is
+    /// reported by it, unless the device sets <c>iot.enabled</c> to false. An unknown key is logged and ignored.
+    /// </summary>
+    [JsonProperty("features")]
+    public List<string> Features { get; set; } = new List<string>();
 
     /// <summary>
     /// The processor's AWS IoT thing name, <c>{env}-ggv2-{companyId}-{deviceId}</c>. Always the MQTT client ID too:

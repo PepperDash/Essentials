@@ -13,7 +13,8 @@ using PepperDash.Essentials.Core.DeviceTypeInterfaces;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// Creates the IoT features each device opted in to, from <see cref="IotFeatureFactoryRegistry"/>, and carries
+/// Creates, for each device, the features the processor switches on that the device qualifies for, from
+/// <see cref="IotFeatureFactoryRegistry"/>, and carries
 /// their data to the sink: state through one <see cref="IotShadowWriter"/> per shadow in use, events in the spec
 /// envelope. For each shadow in use it subscribes to the shadow's replies and deltas, sends an empty <c>get</c> at
 /// every connect, and hands each desired feature only its own entry. Every topic passes <see cref="IotTopicGuard"/>.
@@ -31,6 +32,11 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
 
     private readonly IIotSink _sink;
     private readonly IReadOnlyList<IotFeatureFactoryEntry> _entries;
+
+    /// <summary>
+    /// The registry entries the processor switches on in its <c>features</c> list.
+    /// </summary>
+    private readonly IReadOnlyList<IotFeatureFactoryEntry> _enabled;
     private readonly Func<string, DeviceConfig> _getDeviceConfig;
     private readonly Func<DateTime> _utcNow;
     private readonly TimeSpan _coalesceWindow;
@@ -62,6 +68,11 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     public string Key { get; }
 
     /// <summary>
+    /// The feature keys the processor switches on that exist in the registry, in registry order.
+    /// </summary>
+    public IReadOnlyList<string> EnabledFeatureKeys => _enabled.Select(e => e.FeatureKey).ToList();
+
+    /// <summary>
     /// The features created so far.
     /// </summary>
     public IReadOnlyList<IotFeature> Features
@@ -71,6 +82,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
 
     /// <param name="key">Key used in log lines, normally the <c>iotpush</c> device's key.</param>
     /// <param name="sink">The connection.</param>
+    /// <param name="enabledFeatures">The processor's <c>features</c> list: the feature keys to create for devices.</param>
     /// <param name="entries">The feature registry. Defaults to <see cref="IotFeatureFactoryRegistry.Entries"/>.</param>
     /// <param name="getDeviceConfig">Finds a device's config by key. Defaults to the loaded Essentials config.</param>
     /// <param name="coalesceWindow">Defaults to <see cref="DefaultCoalesceWindow"/>.</param>
@@ -80,6 +92,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     public IotFeatureController(
         string key,
         IIotSink sink,
+        IEnumerable<string> enabledFeatures,
         IEnumerable<IotFeatureFactoryEntry> entries = null,
         Func<string, DeviceConfig> getDeviceConfig = null,
         TimeSpan? coalesceWindow = null,
@@ -99,6 +112,11 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         if (duplicate != null)
             throw new ArgumentException($"IoT feature key '{duplicate.Key}' is registered more than once", nameof(entries));
 
+        var listed = new HashSet<string>(enabledFeatures ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
+        _enabled = _entries.Where(e => listed.Contains(e.FeatureKey)).ToList();
+        foreach (var unknown in listed.Where(f => _entries.All(e => e.FeatureKey != f)))
+            this.LogWarning("IoT feature {feature} in the iotpush features list does not exist; ignored", unknown);
+
         _sink.Connected += (s, e) => OnConnected();
         _sink.MessageReceived += (s, message) => _dispatchInbound(() => HandleInbound(message));
     }
@@ -108,34 +126,29 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     {
         if (device == null) return;
 
-        IotDeviceConfig optIn;
+        if (_enabled.Count == 0) return;
+
+        IotDeviceConfig settings;
         try
         {
-            optIn = IotDeviceConfig.From(_getDeviceConfig(device.Key));
+            settings = IotDeviceConfig.From(_getDeviceConfig(device.Key));
         }
         catch (Exception ex)
         {
-            this.LogError(ex, "IoT config for {device} could not be read; nothing reported for it", device.Key);
+            this.LogError(ex, "IoT settings of {device} could not be read; nothing reported for it", device.Key);
             return;
         }
 
-        if (!optIn.Enabled) return;
-
-        foreach (var unknown in optIn.Features.Where(f => _entries.All(e => e.FeatureKey != f)))
-            this.LogWarning("IoT feature {feature} in the config of {device} does not exist", unknown, device.Key);
-
-        foreach (var entry in _entries)
+        if (!settings.Enabled)
         {
-            if (!optIn.Includes(entry.FeatureKey)) continue;
+            this.LogDebug("IoT: {device} has iot.enabled false; not reported", device.Key);
+            return;
+        }
 
-            if (!entry.Matches(device))
-            {
-                this.LogWarning("IoT feature {feature} is listed for {device}, which does not implement {interface}",
-                    entry.FeatureKey, device.Key, entry.InterfaceType.Name);
-                continue;
-            }
-
-            AddFeature(entry, device);
+        foreach (var entry in _enabled)
+        {
+            // Most devices don't implement most interfaces: not qualifying is normal, not worth a log line.
+            if (entry.Matches(device)) AddFeature(entry, device);
         }
     }
 
