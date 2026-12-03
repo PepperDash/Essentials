@@ -7,7 +7,7 @@ using PepperDash.Essentials.Core.DeviceTypeInterfaces;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// The <c>data</c> of a <c>rating.feedback-received</c> event (spec 0.2.0, <c>rating-feedback-received.json</c>). Null
+/// The <c>data</c> of a <c>rating.feedback-received</c> event (spec 0.3.0, <c>rating-feedback-received.json</c>). Null
 /// properties are left out.
 /// </summary>
 internal sealed class FeedbackReceivedData
@@ -17,6 +17,12 @@ internal sealed class FeedbackReceivedData
     /// </summary>
     [JsonProperty("deviceKey")]
     public string DeviceKey { get; set; }
+
+    /// <summary>
+    /// The device's <c>Name</c> in Essentials, as people see it. Left out when the device has none.
+    /// </summary>
+    [JsonProperty("deviceName")]
+    public string DeviceName { get; set; }
 
     /// <summary>
     /// 0 none, 1 up, 2 down (<see cref="eSessionRating"/>).
@@ -79,19 +85,20 @@ internal sealed class RatingFeature : IotEventFeature
 
     protected override void Start()
     {
-        _device.SessionFeedbackReceived += (s, e) => PublishEvent(FeedbackReceived, ToData(Device.Key, e));
+        _device.SessionFeedbackReceived += (s, e) => PublishEvent(FeedbackReceived, ToData(Device.Key, Device.Name, e));
     }
 
     /// <summary>
     /// The event's data for one rating. Null when there is none.
     /// </summary>
-    internal static FeedbackReceivedData ToData(string deviceKey, SessionFeedbackEventArgs feedback)
+    internal static FeedbackReceivedData ToData(string deviceKey, string deviceName, SessionFeedbackEventArgs feedback)
     {
         if (feedback == null) return null;
 
         return new FeedbackReceivedData
         {
             DeviceKey = deviceKey,
+            DeviceName = string.IsNullOrWhiteSpace(deviceName) ? null : deviceName,
             Rating = (int)feedback.Rating,
             Context = feedback.Context,
             User = feedback.User == null ? null : new FeedbackUser { Name = feedback.User },
