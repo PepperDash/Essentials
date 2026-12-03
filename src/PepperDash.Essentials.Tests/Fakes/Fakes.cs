@@ -42,6 +42,7 @@ internal class NoOpCrestronConsole : ICrestronConsole
 {
     private readonly object _commandsLock = new();
     private readonly Dictionary<string, Action<string>> _commands = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ConsoleAccessLevel> _accessLevels = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The replies of the command <see cref="RunCommand"/> is running, on this flow only.</summary>
     private readonly AsyncLocal<StringBuilder?> _reply = new();
@@ -50,6 +51,12 @@ internal class NoOpCrestronConsole : ICrestronConsole
     public bool HasCommand(string command)
     {
         lock (_commandsLock) return _commands.ContainsKey(command);
+    }
+
+    /// <summary>The access level a console command was added with.</summary>
+    public ConsoleAccessLevel AccessLevelOf(string command)
+    {
+        lock (_commandsLock) return _accessLevels[command];
     }
 
     /// <summary>
@@ -78,9 +85,13 @@ internal class NoOpCrestronConsole : ICrestronConsole
     public void Print(string message) { }
     public void ConsoleCommandResponse(string message) => _reply.Value?.Append(message);
 
-    public void AddNewConsoleCommand(Action<string> callback, string command, string __, ConsoleAccessLevel ___)
+    public void AddNewConsoleCommand(Action<string> callback, string command, string __, ConsoleAccessLevel accessLevel)
     {
-        lock (_commandsLock) _commands[command] = callback;
+        lock (_commandsLock)
+        {
+            _commands[command] = callback;
+            _accessLevels[command] = accessLevel;
+        }
     }
 }
 

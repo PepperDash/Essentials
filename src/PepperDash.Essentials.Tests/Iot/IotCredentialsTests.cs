@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using FluentAssertions;
+using PepperDash.Core.Abstractions;
 using PepperDash.Essentials.Core;
 using PepperDash.Essentials.Iot;
 using Xunit;
@@ -160,9 +161,10 @@ public class IotReloadTests : IDisposable
     public void Dispose() => _device.StopConnection();
 
     [Fact]
-    public void TheCommandIsAdded()
+    public void TheCommandIsAdded_AtAdministratorLevel()
     {
         TestInitializer.Console.HasCommand("iotreload").Should().BeTrue();
+        TestInitializer.Console.AccessLevelOf("iotreload").Should().Be(ConsoleAccessLevel.AccessAdministrator);
     }
 
     [Fact]
@@ -252,6 +254,7 @@ public class IotStatusTests : IDisposable
         Make(Direct());
 
         TestInitializer.Console.HasCommand("iotstatus").Should().BeTrue();
+        TestInitializer.Console.AccessLevelOf("iotstatus").Should().Be(ConsoleAccessLevel.AccessOperator);
     }
 
     [Fact]
@@ -268,14 +271,48 @@ public class IotStatusTests : IDisposable
         var after = device.Status();
 
         before.Should().Contain("Mode:        direct").And.Contain("Connection:  not connecting")
-            .And.Contain($"Thing:       {ThingName}").And.Contain("Features:    none")
+            .And.Contain($"Endpoint:    {Endpoint}:443")
+            .And.Contain($"Thing:       {ThingName}").And.Contain("Credentials: no ").And.Contain("Features:    none")
             .And.Contain("Events dropped offline:    0");
-        after.Should().Contain("Connection:  connected").And.Contain("Connections made:          1");
+        after.Should().Contain("Connection:  connected").And.Contain("Connections made:          1")
+            .And.Contain($"Endpoint:    {Endpoint}:443").And.Contain("Credentials: yes ");
         foreach (var text in new[] { before, after })
         {
             text.Should().NotContain("BEGIN").And.NotContain(PrivateKeyPem.Split('\n')[1])
                 .And.NotContain(CertificatePem.Split('\n')[1]).And.NotContain(CaPem.Split('\n')[1]);
         }
+    }
+
+    [Fact]
+    public void ShowsTheCoreHostAndPort()
+    {
+        var device = Make(ViaCore("iot/core-ca.pem", 8883));
+
+        device.Status().Should().Contain($"Endpoint:    {CoreHost}:8883");
+    }
+
+    [Fact]
+    public void WhenTheCertificateOrKeyIsMissing_CredentialsSaysNo_WithoutAValue()
+    {
+        var store = new Secrets(rootCa: CaPem);
+        store.Values.Remove("iot.device.key");
+        var device = new IotPushDevice("iot", "AWS IoT", Direct(), () => null!, _broker.Create,
+            (d, t) => Task.CompletedTask, store.Read);
+        _devices.Add(device);
+
+        device.StartConnection().Should().BeFalse();
+
+        var status = device.Status();
+        status.Should().Contain("Credentials: no ").And.NotContain("BEGIN").And.NotContain(CertificatePem.Split('\n')[1]);
+    }
+
+    [Fact]
+    public void WhenTheConfigCannotBeUsed_TheEndpointSaysSo()
+    {
+        var config = Direct();
+        config.Endpoint = null!;
+
+        Make(config).Status().Should().Contain("Endpoint:    not set: the iotpush config cannot be used");
     }
 
     [Fact]
