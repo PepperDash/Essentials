@@ -93,7 +93,8 @@ public class IotTimeTests
             var device = new MonitoredDevice("dev1");
             device.SetStatus(MonitorStatus.IsOk);
             var entry = new IotFeatureFactoryEntry(typeof(ICommunicationMonitor), CommStatusFeature.FeatureName,
-                d => new CommStatusFeature(d, null, () => IotTest.Now), predicate: CommStatusFeature.Qualifies);
+                d => new CommStatusFeature(d, null, () => IotTest.Now), predicate: CommStatusFeature.Qualifies,
+                shadow: CommStatusFeature.FeatureShadow, sectionKey: CommStatusFeature.Section);
             var controller = IotTest.Controller(sink, new[] { IotTest.Config("dev1", null) }, new[] { entry });
             controller.AddFeaturesForDevice(device);
 

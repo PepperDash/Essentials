@@ -238,10 +238,12 @@ internal sealed class LevelDesiredFeature : IotDesiredFeature<LevelEntry>
 internal static class IotTest
 {
     public static readonly IotFeatureFactoryEntry LevelEntry =
-        new(typeof(ITestLevel), LevelDesiredFeature.FeatureName, d => new LevelDesiredFeature(d));
+        new(typeof(ITestLevel), LevelDesiredFeature.FeatureName, d => new LevelDesiredFeature(d),
+            shadow: IotShadow.EssentialsPush, sectionKey: "levels");
 
     public static readonly IotFeatureFactoryEntry ReadingEntry =
-        new(typeof(ITestReading), ReadingStateFeature.FeatureName, d => new ReadingStateFeature(d));
+        new(typeof(ITestReading), ReadingStateFeature.FeatureName, d => new ReadingStateFeature(d),
+            shadow: IotShadow.EssentialsPush, sectionKey: "readings");
 
     public static readonly IotFeatureFactoryEntry ButtonEntry =
         new(typeof(ITestButton), ButtonEventFeature.FeatureName, d => new ButtonEventFeature(d));

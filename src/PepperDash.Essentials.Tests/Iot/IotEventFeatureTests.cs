@@ -15,7 +15,7 @@ public class IotEventFeatureTests
     {
         var sink = new FakeSink();
         var device = new ReadingDevice("dev1");
-        var controller = IotTest.Controller(sink, new[] { IotTest.Config("dev1", null) }, features: new[] { "button" });
+        var controller = IotTest.Controller(sink, new[] { IotTest.Config("dev1", null) }, new[] { IotTest.ButtonEntry });
         controller.AddFeaturesForDevice(device);
         if (connected) sink.Connect();
         return (sink, device, (ButtonEventFeature)controller.Features.Single());
@@ -98,7 +98,7 @@ public class IotEventFeatureTests
     {
         var sink = new FakeSink();
         var device = new ReadingDevice("dev1");
-        var controller = IotTest.Controller(sink, new[] { IotTest.Config("dev1", null) }, features: new[] { "button" });
+        var controller = IotTest.Controller(sink, new[] { IotTest.Config("dev1", null) }, new[] { IotTest.ButtonEntry });
         controller.AddFeaturesForDevice(device);
 
         device.Press("a");

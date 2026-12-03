@@ -210,7 +210,8 @@ public class IotDesiredFeatureTests
     [Fact]
     public void AFeatureThatThrowsWhileApplying_DoesNotStopTheNextMessage()
     {
-        var throwing = new IotFeatureFactoryEntry(typeof(ITestLevel), "level", d => new ThrowingLevelFeature(d));
+        var throwing = new IotFeatureFactoryEntry(typeof(ITestLevel), "level", d => new ThrowingLevelFeature(d),
+            shadow: IotShadow.EssentialsPush, sectionKey: "levels");
         var controller = IotTest.Controller(_sink, new[] { IotTest.Config("dev1", null) }, new[] { throwing });
         controller.AddFeaturesForDevice(new LevelDevice("dev1"));
         _sink.Connect();

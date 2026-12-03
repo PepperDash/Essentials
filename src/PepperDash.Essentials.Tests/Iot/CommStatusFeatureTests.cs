@@ -82,7 +82,9 @@ public class CommStatusFeatureTests
         typeof(ICommunicationMonitor),
         CommStatusFeature.FeatureName,
         d => new CommStatusFeature(d, "testtype", () => _now),
-        predicate: CommStatusFeature.Qualifies);
+        predicate: CommStatusFeature.Qualifies,
+        shadow: CommStatusFeature.FeatureShadow,
+        sectionKey: CommStatusFeature.Section);
 
     private (FakeSink sink, IotFeatureController controller) Create(
         IEnumerable<EssentialsDevice> devices, object? iot = null, IEnumerable<string>? features = null)
@@ -333,7 +335,7 @@ public class CommStatusFeatureTests
     }
 
     [Fact]
-    public void TheFeatureNotSwitchedOnForTheProcessor_ReportsAndDeletesNothing()
+    public void TheFeatureNotSwitchedOnForTheProcessor_ReportsNothing_AndDeletesItsSectionAtConnect()
     {
         var device = new MonitoredDevice("dev1");
         var (sink, controller) = Create(new[] { device }, features: Array.Empty<string>());
@@ -341,10 +343,13 @@ public class CommStatusFeatureTests
         sink.Connect();
         device.SetStatus(MonitorStatus.InError);
         controller.FlushState();
+        sink.Gets.Should().ContainSingle();
+        sink.ShadowUpdates.Should().BeEmpty();
+
         ReceiveReported(sink, new { devices = new { dev1 = new { } } });
 
         controller.Features.Should().BeEmpty();
-        sink.Sent.Should().BeEmpty();
+        ShouldEqual(sink.SingleReported, """{"devices":null}""");
     }
 
     [Fact]

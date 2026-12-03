@@ -101,7 +101,8 @@ public class IotFeatureRegistryTests
     [Fact]
     public void TwoFeaturesClaimingTheSameSectionOfAShadow_OnlyTheFirstIsAdded()
     {
-        var rival = new IotFeatureFactoryEntry(typeof(ITestReading), "rival", d => new ReadingStateFeature(d, "rival", "readings"));
+        var rival = new IotFeatureFactoryEntry(typeof(ITestReading), "rival", d => new ReadingStateFeature(d, "rival", "readings"),
+            shadow: IotShadow.EssentialsPush, sectionKey: "readings");
         var controller = IotTest.Controller(new FakeSink(), new[] { IotTest.Config("dev1", null) },
             new[] { IotTest.ReadingEntry, rival });
 
@@ -113,7 +114,8 @@ public class IotFeatureRegistryTests
     [Fact]
     public void AFactoryWhoseFeatureKeyDoesNotMatchItsEntry_IsNotAdded()
     {
-        var mislabelled = new IotFeatureFactoryEntry(typeof(ITestReading), "other", d => new ReadingStateFeature(d));
+        var mislabelled = new IotFeatureFactoryEntry(typeof(ITestReading), "other", d => new ReadingStateFeature(d),
+            shadow: IotShadow.EssentialsPush, sectionKey: "readings");
         var controller = IotTest.Controller(new FakeSink(), new[] { IotTest.Config("dev1", null) },
             new[] { mislabelled });
 

@@ -467,7 +467,8 @@ public class IotPushDeviceTests : IDisposable
 
         ((IIotSink)_device).Publish($"$aws/things/{ThingName}/shadow/name/essentials-push/update", "{\"state\":{}}", 1);
 
-        WaitUntil(() => _broker.Published.Count == 1, "publish");
-        _broker.Published.Single().Topic.Should().Be($"$aws/things/{ThingName}/shadow/name/essentials-push/update");
+        // The get at connect (for the switched-off comm-status section) may also be there.
+        WaitUntil(() => _broker.Published.Any(p => p.Topic == $"$aws/things/{ThingName}/shadow/name/essentials-push/update"),
+            "publish");
     }
 }
