@@ -246,6 +246,30 @@ public class IotStateFeatureTests
     }
 
     [Fact]
+    public void AtConnect_EntriesInTheCloudThatNoFeatureReports_AreDeleted_OnlyInSectionsAFeatureOwns()
+    {
+        var (sink, _, device, _) = Create();
+        device.Set(5);
+        sink.Connect();
+        sink.Sent.Clear();
+
+        sink.ReceiveShadow("get/accepted", new
+        {
+            state = new
+            {
+                reported = new
+                {
+                    schemaVersion = "1.0",
+                    readings = new { dev1 = new { reading = 5 }, gone = new { reading = 1 } },
+                    unowned = new { gone = new { } },
+                },
+            },
+        });
+
+        JToken.DeepEquals(sink.SingleReported, JObject.Parse("""{"readings":{"gone":null}}""")).Should().BeTrue();
+    }
+
+    [Fact]
     public void AThingNameThatBreaksTheTopic_SendsNothing()
     {
         var (sink, _, device, _) = Create();

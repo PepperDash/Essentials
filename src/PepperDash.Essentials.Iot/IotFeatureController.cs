@@ -268,7 +268,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
 
     /// <summary>
     /// At every connect: each state entry in full, then an empty <c>get</c> per shadow in use, so desired features
-    /// receive what Portal set while the processor was away.
+    /// receive what Portal set while the processor was away and entries no longer reported are deleted.
     /// </summary>
     private void OnConnected()
     {
@@ -438,6 +438,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
                 case IotShadowTopic.GetAccepted:
                     var desired = document["state"]?["desired"] as JObject;
                     WriterFor(shadow)?.SetDesired(desired);
+                    RemoveStaleEntries(shadow, document["state"]?["reported"] as JObject);
                     ApplyDesired(shadow, desired, "desired");
                     break;
 
@@ -464,6 +465,35 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         {
             this.LogError(ex, "IoT message on {topic} could not be handled", message?.Topic);
         }
+    }
+
+    /// <summary>
+    /// Deletes, with a null, every entry of <paramref name="reported"/> (from the <c>get</c> reply at each connect) that
+    /// is in a section a state feature here owns but that no feature here reports: a device removed from the config,
+    /// dropped from IoT or no longer qualifying. Sections no feature here owns are left alone.
+    /// </summary>
+    private void RemoveStaleEntries(IotShadow shadow, JObject reported)
+    {
+        if (reported == null) return;
+
+        var features = Features.OfType<IotStateFeature>().Where(f => f.Shadow == shadow).ToList();
+        var stale = new List<(string SectionKey, string EntryKey)>();
+        foreach (var sectionKey in features.Select(f => f.SectionKey).Distinct())
+        {
+            if (!(reported[sectionKey] is JObject entries)) continue;
+
+            foreach (var entry in entries.Properties())
+            {
+                if (!features.Any(f => f.SectionKey == sectionKey && f.Device.Key == entry.Name))
+                    stale.Add((sectionKey, entry.Name));
+            }
+        }
+
+        if (stale.Count == 0) return;
+
+        this.LogInformation("IoT {shadow}: removing entries no longer reported: {entries}",
+            shadow.Name, string.Join(", ", stale.Select(e => $"{e.SectionKey}.{e.EntryKey}")));
+        WriterFor(shadow)?.Remove(stale);
     }
 
     /// <summary>

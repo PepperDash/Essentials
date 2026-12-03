@@ -106,6 +106,24 @@ internal sealed class IotShadowWriter : IDisposable
     }
 
     /// <summary>
+    /// Deletes entries from <c>reported</c> with a null, now. Used for entries this program no longer reports.
+    /// </summary>
+    public void Remove(IEnumerable<(string SectionKey, string EntryKey)> entries)
+    {
+        lock (_lock)
+        {
+            var reported = new JObject();
+            foreach (var (sectionKey, entryKey) in entries)
+            {
+                _pending.Remove((sectionKey, entryKey));
+                Section(reported, sectionKey)[entryKey] = JValue.CreateNull();
+            }
+
+            if (reported.HasValues) Send(reported);
+        }
+    }
+
+    /// <summary>
     /// Replaces the known <c>desired</c> with the whole section from a <c>get</c> reply (null when there is none).
     /// </summary>
     public void SetDesired(JObject desired)
