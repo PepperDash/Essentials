@@ -8,7 +8,7 @@ namespace PepperDash.Essentials.Iot;
 /// <summary>
 /// Sits between the framework and the connection and refuses any topic that is not one the framework builds for its
 /// own fixed shadow list (<see cref="IotShadow.All"/>) or for a registered event feature. Everything the framework
-/// publishes goes through it.
+/// publishes or subscribes to goes through it.
 /// </summary>
 internal sealed class IotTopicGuard : IIotSink
 {
@@ -37,6 +37,25 @@ internal sealed class IotTopicGuard : IIotSink
     {
         add => _inner.Connected += value;
         remove => _inner.Connected -= value;
+    }
+
+    /// <inheritdoc />
+    public event EventHandler<IotInboundMessage> MessageReceived
+    {
+        add => _inner.MessageReceived += value;
+        remove => _inner.MessageReceived -= value;
+    }
+
+    /// <inheritdoc />
+    public void Subscribe(string topic)
+    {
+        if (!IotTopics.IsSubscribeAllowed(_inner.ThingName, topic))
+        {
+            _log.LogError("IoT subscribe to {topic} refused: not a topic the framework subscribes to", topic);
+            return;
+        }
+
+        _inner.Subscribe(topic);
     }
 
     /// <inheritdoc />

@@ -280,6 +280,111 @@ public class IotMqttConnectionTests : IDisposable
         _broker.Clients.Should().ContainSingle();
     }
 
+    private static string Delta => $"$aws/things/{ThingName}/shadow/name/essentials-push/update/delta";
+
+    [Fact]
+    public void Subscribes_before_connected_is_raised_and_again_at_every_connect()
+    {
+        _broker.Succeed(2);
+        var connection = Make();
+        connection.Subscribe(Delta);
+        var subscribedAtConnected = new ConcurrentQueue<int>();
+        connection.Connected += (s, e) => subscribedAtConnected.Enqueue(_broker.Subscribed.Count);
+
+        connection.Start();
+        WaitUntil(() => connection.IsConnected, "connect");
+        _broker.Latest.Drop();
+        WaitUntil(() => _broker.Clients.Count == 2 && connection.IsConnected, "reconnect");
+        WaitUntil(() => subscribedAtConnected.Count == 2, "connected twice");
+
+        _broker.Subscribed.Should().HaveCount(2).And.OnlyContain(t => t.SequenceEqual(new[] { Delta }));
+        subscribedAtConnected.Should().Equal(1, 2);
+    }
+
+    [Fact]
+    public void A_topic_added_while_connected_is_subscribed_at_once()
+    {
+        _broker.Succeed();
+        var connection = Make();
+        connection.Start();
+        WaitUntil(() => connection.IsConnected, "connect");
+
+        connection.Subscribe(Delta);
+        connection.Subscribe(Delta);
+
+        WaitUntil(() => _broker.Subscribed.Count == 1, "subscribe");
+        Thread.Sleep(50);
+        _broker.Subscribed.Should().ContainSingle().Which.Should().Equal(Delta);
+    }
+
+    [Fact]
+    public void A_refused_subscribe_is_logged_and_the_connection_stays_up()
+    {
+        _broker.Succeed();
+        _broker.SubscribeFailure = new InvalidOperationException("subscribe refused");
+        var connection = Make();
+        connection.Subscribe(Delta);
+
+        connection.Start();
+        WaitUntil(() => connection.IsConnected, "connect");
+
+        connection.Publish("topic/a", "{}", 1);
+        WaitUntil(() => _broker.Published.Count == 1, "publish");
+    }
+
+    [Fact]
+    public void Messages_on_subscribed_topics_are_handed_on()
+    {
+        _broker.Succeed();
+        var connection = Make();
+        connection.Subscribe(Delta);
+        var received = new ConcurrentQueue<IotInboundMessage>();
+        connection.MessageReceived += (s, m) => received.Enqueue(m);
+        connection.Start();
+        WaitUntil(() => connection.IsConnected, "connect");
+
+        _broker.Latest.Deliver(Delta, "{\"state\":{}}");
+
+        var message = received.Should().ContainSingle().Subject;
+        message.Topic.Should().Be(Delta);
+        message.Payload.Should().Be("{\"state\":{}}");
+    }
+
+    [Fact]
+    public void Messages_on_other_topics_or_over_the_inbound_limit_are_dropped()
+    {
+        _broker.Succeed();
+        var connection = Make();
+        connection.Subscribe(Delta);
+        var received = new ConcurrentQueue<IotInboundMessage>();
+        connection.MessageReceived += (s, m) => received.Enqueue(m);
+        connection.Start();
+        WaitUntil(() => connection.IsConnected, "connect");
+
+        _broker.Latest.Deliver("$aws/things/other/shadow/update/delta", "{}");
+        _broker.Latest.Deliver(Delta, new string('x', IotLimits.MaxInboundPayloadBytes + 1));
+        _broker.Latest.Deliver(Delta, new string('x', IotLimits.MaxInboundPayloadBytes));
+
+        received.Should().ContainSingle().Which.Payload.Length.Should().Be(IotLimits.MaxInboundPayloadBytes);
+    }
+
+    [Fact]
+    public void A_failing_message_handler_does_not_break_the_connection()
+    {
+        _broker.Succeed();
+        var connection = Make();
+        connection.Subscribe(Delta);
+        connection.MessageReceived += (s, m) => throw new InvalidOperationException("handler bug");
+        connection.Start();
+        WaitUntil(() => connection.IsConnected, "connect");
+
+        _broker.Latest.Deliver(Delta, "{}");
+        connection.Publish("topic/a", "{}", 1);
+
+        WaitUntil(() => _broker.Published.Count == 1, "publish");
+        connection.IsConnected.Should().BeTrue();
+    }
+
     [Fact]
     public void Handler_failure_does_not_break_the_connection()
     {

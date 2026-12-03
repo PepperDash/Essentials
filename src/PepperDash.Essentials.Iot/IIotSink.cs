@@ -3,7 +3,7 @@ using System;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// The transport the framework publishes through: the MQTT connection to AWS IoT Core or a site Greengrass core.
+/// The transport the framework publishes and subscribes through: the MQTT connection to AWS IoT Core or a site Greengrass core.
 /// Internal on purpose. Features never see it; they hand typed data to the framework, which builds the topic and
 /// payload and checks them before calling <see cref="Publish"/>.
 /// </summary>
@@ -23,6 +23,16 @@ internal interface IIotSink
     /// Raised each time the connection comes up. The framework sends every state feature in full here.
     /// </summary>
     event EventHandler Connected;
+
+    /// <summary>
+    /// Raised for each message that arrives on a subscribed topic, already checked against the inbound size limit.
+    /// </summary>
+    event EventHandler<IotInboundMessage> MessageReceived;
+
+    /// <summary>
+    /// Subscribes to a topic now, if connected, and again at every connect. Must not block.
+    /// </summary>
+    void Subscribe(string topic);
 
     /// <summary>
     /// Publishes one message. Must not block: the framework calls it while holding its own lock so messages

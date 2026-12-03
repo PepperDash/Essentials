@@ -24,6 +24,12 @@ internal sealed class FakeBroker
     /// <summary>Every publish the broker acknowledged, across clients, in order.</summary>
     public ConcurrentQueue<(string Topic, string Payload, int Qos)> Published { get; } = new();
 
+    /// <summary>Every subscribe request, across clients, in order: one entry per call with its topics.</summary>
+    public ConcurrentQueue<IReadOnlyCollection<string>> Subscribed { get; } = new();
+
+    /// <summary>When set, the next subscribe request fails with it.</summary>
+    public Exception? SubscribeFailure { get; set; }
+
     /// <summary>When set, each publish waits for it before it is acknowledged.</summary>
     public TaskCompletionSource? PublishGate { get; set; }
 
@@ -56,6 +62,7 @@ internal sealed class FakeMqttClient : IIotMqttClient
     public FakeMqttClient(FakeBroker broker) => _broker = broker;
 
     public event EventHandler<string>? ConnectionLost;
+    public event EventHandler<IotInboundMessage>? MessageReceived;
 
     public bool DisconnectCalled { get; private set; }
 
@@ -80,6 +87,17 @@ internal sealed class FakeMqttClient : IIotMqttClient
         if (gate != null) await gate.Task.WaitAsync(cancellationToken);
         _broker.Published.Enqueue((topic, payload, qos));
     }
+
+    public Task SubscribeAsync(IReadOnlyCollection<string> topics, int qos, CancellationToken cancellationToken)
+    {
+        _broker.Subscribed.Enqueue(topics.ToList());
+        var failure = _broker.SubscribeFailure;
+        _broker.SubscribeFailure = null;
+        return failure == null ? Task.CompletedTask : Task.FromException(failure);
+    }
+
+    /// <summary>The broker delivers a message to this client.</summary>
+    public void Deliver(string topic, string payload) => MessageReceived?.Invoke(this, new IotInboundMessage(topic, payload));
 
     public Task DisconnectAsync()
     {

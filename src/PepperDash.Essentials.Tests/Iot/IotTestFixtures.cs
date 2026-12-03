@@ -17,13 +17,31 @@ internal sealed class FakeSink : IIotSink
     public bool IsConnected { get; set; }
     public ConcurrentQueue<Published> Sent { get; } = new();
 
+    public ConcurrentQueue<string> Subscriptions { get; } = new();
+
     public event EventHandler? Connected;
+    public event EventHandler<IotInboundMessage>? MessageReceived;
 
     public void Publish(string topic, string payload, int qos) => Sent.Enqueue(new Published(topic, Parse(payload), qos));
 
+    public void Subscribe(string topic) => Subscriptions.Enqueue(topic);
+
+    /// <summary>Delivers a message as if it arrived on a subscribed topic.</summary>
+    public void Receive(string topic, string payload) => MessageReceived?.Invoke(this, new IotInboundMessage(topic, payload));
+
+    /// <summary>Delivers a message on one of the essentials-push shadow topics, e.g. <c>update/delta</c>.</summary>
+    public void ReceiveShadow(string suffix, object payload) =>
+        Receive($"$aws/things/{ThingName}/shadow/name/essentials-push/{suffix}",
+            payload as string ?? Newtonsoft.Json.JsonConvert.SerializeObject(payload));
+
+    /// <summary>Publishes to the essentials-push get topic.</summary>
+    public IReadOnlyList<Published> Gets =>
+        Sent.Where(p => p.Topic == $"$aws/things/{ThingName}/shadow/name/essentials-push/get").ToList();
+
     /// <summary>Parses without turning ISO strings into dates, so tests see the payload as sent.</summary>
-    private static JObject Parse(string payload) =>
-        Newtonsoft.Json.JsonConvert.DeserializeObject<JObject>(payload, new Newtonsoft.Json.JsonSerializerSettings { DateParseHandling = Newtonsoft.Json.DateParseHandling.None })!;
+    private static JObject Parse(string payload) => payload.Length == 0
+        ? new JObject()
+        : Newtonsoft.Json.JsonConvert.DeserializeObject<JObject>(payload, new Newtonsoft.Json.JsonSerializerSettings { DateParseHandling = Newtonsoft.Json.DateParseHandling.None })!;
 
     public void Connect()
     {

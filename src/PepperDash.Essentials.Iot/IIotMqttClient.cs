@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
@@ -29,7 +30,26 @@ internal sealed class IotConnectOptions
 }
 
 /// <summary>
-/// One MQTT client session: connect once, publish, report when the connection is lost. A new client is made for every
+/// One message the broker delivered on a subscribed topic.
+/// </summary>
+internal sealed class IotInboundMessage
+{
+    public string Topic { get; }
+
+    /// <summary>
+    /// The payload as UTF-8 text.
+    /// </summary>
+    public string Payload { get; }
+
+    public IotInboundMessage(string topic, string payload)
+    {
+        Topic = topic;
+        Payload = payload ?? "";
+    }
+}
+
+/// <summary>
+/// One MQTT client session: connect once, subscribe, publish, receive, report when the connection is lost. A new client is made for every
 /// attempt. Lets the reconnect logic be tested without a broker.
 /// </summary>
 internal interface IIotMqttClient : IDisposable
@@ -39,12 +59,22 @@ internal interface IIotMqttClient : IDisposable
     /// </summary>
     event EventHandler<string> ConnectionLost;
 
+    /// <summary>
+    /// Raised for each message the broker delivers on a subscribed topic.
+    /// </summary>
+    event EventHandler<IotInboundMessage> MessageReceived;
+
     Task ConnectAsync(IotConnectOptions options, CancellationToken cancellationToken);
 
     /// <summary>
     /// Publishes one message and completes when the broker has acknowledged it (QoS 1).
     /// </summary>
     Task PublishAsync(string topic, string payload, int qos, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Subscribes and completes when the broker has answered. Throws, naming the topics, when it refuses any.
+    /// </summary>
+    Task SubscribeAsync(IReadOnlyCollection<string> topics, int qos, CancellationToken cancellationToken);
 
     Task DisconnectAsync();
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net.Security;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
@@ -33,6 +34,8 @@ internal sealed class MqttNetClient : IIotMqttClient
 
     public event EventHandler<string> ConnectionLost;
 
+    public event EventHandler<IotInboundMessage> MessageReceived;
+
     public MqttNetClient()
     {
         _client.DisconnectedAsync += e =>
@@ -40,6 +43,13 @@ internal sealed class MqttNetClient : IIotMqttClient
             // Only a connection that was up counts as lost; a failed connect throws from ConnectAsync instead.
             if (Interlocked.Exchange(ref _connected, 0) == 1)
                 ConnectionLost?.Invoke(this, e.Exception?.Message ?? e.Reason.ToString());
+            return Task.CompletedTask;
+        };
+
+        _client.ApplicationMessageReceivedAsync += e =>
+        {
+            MessageReceived?.Invoke(this,
+                new IotInboundMessage(e.ApplicationMessage.Topic, e.ApplicationMessage.ConvertPayloadToString()));
             return Task.CompletedTask;
         };
     }
@@ -61,6 +71,20 @@ internal sealed class MqttNetClient : IIotMqttClient
         var result = await _client.PublishAsync(message, cancellationToken).ConfigureAwait(false);
         if (!result.IsSuccess)
             throw new InvalidOperationException($"publish refused: {result.ReasonCode} {result.ReasonString}");
+    }
+
+    public async Task SubscribeAsync(IReadOnlyCollection<string> topics, int qos, CancellationToken cancellationToken)
+    {
+        var builder = new MqttClientSubscribeOptionsBuilder();
+        foreach (var topic in topics) builder.WithTopicFilter(topic, ToQos(qos));
+
+        var result = await _client.SubscribeAsync(builder.Build(), cancellationToken).ConfigureAwait(false);
+        var refused = result.Items
+            .Where(i => i.ResultCode > MqttClientSubscribeResultCode.GrantedQoS2)
+            .Select(i => $"{i.TopicFilter.Topic} ({i.ResultCode})")
+            .ToList();
+        if (refused.Count > 0)
+            throw new InvalidOperationException($"subscribe refused: {string.Join(", ", refused)}");
     }
 
     public async Task DisconnectAsync()

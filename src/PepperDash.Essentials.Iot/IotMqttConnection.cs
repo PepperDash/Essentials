@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,13 +11,15 @@ using PepperDash.Core.Logging;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// The processor's MQTT connection to AWS IoT, as its thing: connects, keeps reconnecting with backoff, and sends what
-/// the framework publishes in the order it was published, without blocking the caller.
+/// The processor's MQTT connection to AWS IoT, as its thing: connects, keeps reconnecting with backoff, subscribes
+/// to what the framework asks for at every connect, sends what the framework publishes in the order it was published
+/// without blocking the caller, and hands on what arrives on a subscribed topic.
 /// </summary>
 /// <remarks>
 /// A message published while the connection is down is dropped: the framework sends every state feature in full at
 /// each connect (on <see cref="Connected"/>), and it drops events itself while <see cref="IsConnected"/> is false.
-/// Messages still queued when a connection is lost are dropped too, and counted in the log.
+/// Messages still queued when a connection is lost are dropped too, and counted in the log. An inbound message over
+/// <see cref="IotLimits.MaxInboundPayloadBytes"/>, or on a topic not subscribed to, is dropped and logged.
 /// </remarks>
 internal sealed class IotMqttConnection : IIotSink, IDisposable
 {
@@ -36,6 +40,13 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     private readonly SemaphoreSlim _queued = new SemaphoreSlim(0);
     private readonly object _startLock = new object();
 
+    /// <summary>
+    /// Topics to subscribe to at every connect. Guards <see cref="_isConnected"/> changes against
+    /// <see cref="Subscribe"/>, so a topic added while a connection comes up is never missed.
+    /// </summary>
+    private readonly HashSet<string> _subscriptions = new HashSet<string>(StringComparer.Ordinal);
+    private readonly object _subscriptionsLock = new object();
+
     private Task _run;
     private volatile bool _isConnected;
 
@@ -52,6 +63,9 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     /// Raised each time an established connection goes down, including when the program stops.
     /// </summary>
     public event EventHandler Disconnected;
+
+    /// <inheritdoc />
+    public event EventHandler<IotInboundMessage> MessageReceived;
 
     /// <summary>
     /// The endpoint in use, for log lines and status. Null until the config is checked.
@@ -142,6 +156,22 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
         _queued.Release();
     }
 
+    /// <summary>
+    /// Adds a topic to subscribe to at every connect, and subscribes now if connected. Returns at once.
+    /// </summary>
+    public void Subscribe(string topic)
+    {
+        if (string.IsNullOrEmpty(topic)) return;
+
+        lock (_subscriptionsLock)
+        {
+            if (!_subscriptions.Add(topic) || !_isConnected) return;
+        }
+
+        _queue.Enqueue(Outgoing.ForSubscribe(topic));
+        _queued.Release();
+    }
+
     private async Task RunAsync(CancellationToken stop)
     {
         _log.LogInformation("IoT connecting to {endpoint} as {thing}", Endpoint.Description, _config.ThingName);
@@ -190,6 +220,7 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
 
         var lost = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         client.ConnectionLost += (s, reason) => lost.TrySetResult(reason);
+        client.MessageReceived += (s, message) => OnMessage(message);
 
         var options = new IotConnectOptions
         {
@@ -212,12 +243,24 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
             }
         }
 
+        // Subscribed before Connected is raised, so replies to what the framework sends from that event arrive.
+        List<string> subscribed;
+        lock (_subscriptionsLock) subscribed = _subscriptions.ToList();
+        if (subscribed.Count > 0) await SubscribeAtConnectAsync(client, subscribed, stop).ConfigureAwait(false);
+
         var connectedAt = _utcNow();
         using var session = CancellationTokenSource.CreateLinkedTokenSource(stop);
 
         // Up before Connected is raised: the full report the framework sends from that event goes straight out.
         DropQueued();
-        _isConnected = true;
+        List<string> addedSince;
+        lock (_subscriptionsLock)
+        {
+            _isConnected = true;
+            addedSince = _subscriptions.Except(subscribed).ToList();
+        }
+        foreach (var topic in addedSince) _queue.Enqueue(Outgoing.ForSubscribe(topic));
+        if (addedSince.Count > 0) _queued.Release(addedSince.Count);
         var sender = Task.Run(() => SendAsync(client, session.Token));
         _log.LogInformation("IoT connected to {endpoint} as {thing}", Endpoint.Description, _config.ThingName);
         Raise(Connected, nameof(Connected));
@@ -261,6 +304,61 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     }
 
     /// <summary>
+    /// Subscribes to every topic at connect. A refusal is logged and the connection carries on: publishing still works.
+    /// </summary>
+    private async Task SubscribeAtConnectAsync(IIotMqttClient client, IReadOnlyCollection<string> topics, CancellationToken stop)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        timeout.CancelAfter(ConnectTimeout);
+        try
+        {
+            await client.SubscribeAsync(topics, IotLimits.Qos, timeout.Token).ConfigureAwait(false);
+            _log.LogDebug("IoT subscribed to {count} topic(s)", topics.Count);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _log.LogError("IoT subscribe failed: {message}", ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Checks an inbound message and hands it on. Runs on the client's receive thread.
+    /// </summary>
+    private void OnMessage(IotInboundMessage message)
+    {
+        if (message == null) return;
+
+        bool subscribed;
+        lock (_subscriptionsLock) subscribed = _subscriptions.Contains(message.Topic ?? "");
+        if (!subscribed)
+        {
+            _log.LogDebug("IoT message on {topic} ignored: not subscribed", message.Topic);
+            return;
+        }
+
+        var bytes = IotLimits.Utf8Bytes(message.Payload);
+        if (bytes > IotLimits.MaxInboundPayloadBytes)
+        {
+            _log.LogWarning("IoT message on {topic} dropped: {bytes} bytes, over the {limit}-byte inbound limit",
+                message.Topic, bytes, IotLimits.MaxInboundPayloadBytes);
+            return;
+        }
+
+        try
+        {
+            MessageReceived?.Invoke(this, message);
+        }
+        catch (Exception ex)
+        {
+            _log.LogError(ex, "IoT message handler failed for {topic}", message.Topic);
+        }
+    }
+
+    /// <summary>
     /// Sends queued messages one at a time, in order, until the session ends.
     /// </summary>
     private async Task SendAsync(IIotMqttClient client, CancellationToken session)
@@ -273,6 +371,13 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
             {
                 try
                 {
+                    if (message.IsSubscribe)
+                    {
+                        await client.SubscribeAsync(new[] { message.Topic }, IotLimits.Qos, session).ConfigureAwait(false);
+                        _log.LogDebug("IoT subscribed to {topic}", message.Topic);
+                        continue;
+                    }
+
                     await client.PublishAsync(message.Topic, message.Payload, message.Qos, session).ConfigureAwait(false);
                     _log.LogVerbose("IoT published to {topic}", message.Topic);
                 }
@@ -282,7 +387,8 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
                 }
                 catch (Exception ex)
                 {
-                    _log.LogWarning("IoT publish to {topic} failed: {message}", message.Topic, ex.Message);
+                    _log.LogWarning("IoT {action} {topic} failed: {message}",
+                        message.IsSubscribe ? "subscribe to" : "publish to", message.Topic, ex.Message);
                 }
             }
         }
@@ -347,11 +453,19 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
         public readonly string Payload;
         public readonly int Qos;
 
-        public Outgoing(string topic, string payload, int qos)
+        /// <summary>
+        /// A subscription added while connected, sent in order with the publishes.
+        /// </summary>
+        public readonly bool IsSubscribe;
+
+        public Outgoing(string topic, string payload, int qos, bool isSubscribe = false)
         {
             Topic = topic;
             Payload = payload;
             Qos = qos;
+            IsSubscribe = isSubscribe;
         }
+
+        public static Outgoing ForSubscribe(string topic) => new Outgoing(topic, null, IotLimits.Qos, true);
     }
 }

@@ -123,4 +123,12 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     internal void StopConnection() => _connection.Stop(StopTimeout);
 
     void IIotSink.Publish(string topic, string payload, int qos) => _connection.Publish(topic, payload, qos);
+
+    void IIotSink.Subscribe(string topic) => _connection.Subscribe(topic);
+
+    event EventHandler<IotInboundMessage> IIotSink.MessageReceived
+    {
+        add => _connection.MessageReceived += value;
+        remove => _connection.MessageReceived -= value;
+    }
 }

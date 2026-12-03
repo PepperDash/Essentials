@@ -32,6 +32,18 @@ internal static class IotLimits
     public const int MaxPayloadBytes = 128 * 1024;
 
     /// <summary>
+    /// The largest inbound message the processor reads. A shadow document is at most 8 KB, but the
+    /// <c>get/accepted</c> reply also carries <c>metadata</c> (a timestamp per field) and <c>delta</c>; anything
+    /// larger than this is dropped unread.
+    /// </summary>
+    public const int MaxInboundPayloadBytes = 64 * 1024;
+
+    /// <summary>
+    /// The deepest JSON nesting the processor parses in an inbound message.
+    /// </summary>
+    public const int MaxInboundJsonDepth = 32;
+
+    /// <summary>
     /// AWS: a topic can be no larger than 256 bytes of UTF-8.
     /// </summary>
     public const int MaxTopicBytes = 256;
