@@ -22,13 +22,14 @@ internal interface IIotFeatureHost
 /// One IoT feature for one device: watches the device through an interface it implements and reports what it
 /// sees. A feature is either state (<see cref="IotStateFeature{TState}"/>) or an event
 /// (<see cref="IotEventFeature"/>). Features are added in Essentials only, one class per interface, registered in
-/// <see cref="IotFeatureFactoryRegistry"/>; they never choose a shadow or a topic.
+/// <see cref="IotFeatureFactoryRegistry"/>. A state feature names its shadow from the fixed list in
+/// <see cref="IotShadow"/>; the framework builds every topic.
 /// </summary>
 internal abstract class IotFeature : IKeyed
 {
     /// <summary>
-    /// The feature's name: the per-feature opt-in key in device config and, for events, the topic segment
-    /// <c>evt/{feature}</c>.
+    /// The feature's name: the key that switches it on in the <c>iotpush</c> device's <c>features</c> list and, for
+    /// events, the topic segment <c>evt/{feature}</c>.
     /// </summary>
     public string FeatureKey { get; }
 
@@ -98,16 +99,25 @@ internal abstract class IotFeature : IKeyed
 internal abstract class IotStateFeature : IotFeature
 {
     /// <summary>
-    /// The feature's top-level key in <c>reported</c> of the <c>essentials-push</c> shadow. Each device is an entry
-    /// under it, keyed by device key (spec: collections are objects keyed by id). One feature owns a key.
+    /// The shadow the feature writes, one of <see cref="IotShadow.All"/>, chosen in the feature's own class.
     /// </summary>
-    public string ShadowKey { get; }
+    public IotShadow Shadow { get; }
 
-    protected IotStateFeature(string featureKey, string shadowKey, EssentialsDevice device)
+    /// <summary>
+    /// The feature's top-level key in <c>reported</c> (and, for a desired feature, <c>desired</c>) of its shadow.
+    /// Each device is an entry under it, keyed by device key (spec: collections are objects keyed by id). One
+    /// feature owns a section of a shadow.
+    /// </summary>
+    public string SectionKey { get; }
+
+    protected IotStateFeature(string featureKey, IotShadow shadow, string sectionKey, EssentialsDevice device)
         : base(featureKey, device)
     {
-        IotLimits.RequireName(shadowKey, nameof(shadowKey));
-        ShadowKey = shadowKey;
+        if (!IotShadow.IsKnown(shadow))
+            throw new ArgumentException($"shadow '{shadow?.Name}' is not one of the framework's shadows", nameof(shadow));
+        IotLimits.RequireName(sectionKey, nameof(sectionKey));
+        Shadow = shadow;
+        SectionKey = sectionKey;
     }
 
     /// <summary>
@@ -117,15 +127,15 @@ internal abstract class IotStateFeature : IotFeature
 }
 
 /// <summary>
-/// A state feature: keeps the device's entry in the <c>essentials-push</c> shadow current. Call
+/// A state feature: keeps the device's entry in its shadow's <c>reported</c> current. Call
 /// <see cref="ReportState"/> whenever the device changes; the framework sends only what changed, coalesces rapid
 /// changes, and checks the document size. At every connect it sends <see cref="GetCurrentState"/> in full.
 /// </summary>
 /// <typeparam name="TState">The entry's shape. Null properties are left out, which deletes them in the shadow.</typeparam>
 internal abstract class IotStateFeature<TState> : IotStateFeature where TState : class
 {
-    protected IotStateFeature(string featureKey, string shadowKey, EssentialsDevice device)
-        : base(featureKey, shadowKey, device)
+    protected IotStateFeature(string featureKey, IotShadow shadow, string sectionKey, EssentialsDevice device)
+        : base(featureKey, shadow, sectionKey, device)
     {
     }
 

@@ -12,7 +12,8 @@ namespace PepperDash.Essentials.Iot;
 
 /// <summary>
 /// Creates the IoT features each device opted in to, from <see cref="IotFeatureFactoryRegistry"/>, and carries
-/// their data to the sink: state through <see cref="PushShadowWriter"/>, events in the spec envelope. Features
+/// their data to the sink: state through one <see cref="IotShadowWriter"/> per shadow in use, events in the spec
+/// envelope. Every topic passes <see cref="IotTopicGuard"/>. Features
 /// reach it only through <see cref="IIotFeatureHost"/>; nothing outside this assembly can publish.
 /// </summary>
 /// <remarks>
@@ -29,14 +30,20 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     private readonly IReadOnlyList<IotFeatureFactoryEntry> _entries;
     private readonly Func<string, DeviceConfig> _getDeviceConfig;
     private readonly Func<DateTime> _utcNow;
-    private readonly PushShadowWriter _writer;
+    private readonly TimeSpan _coalesceWindow;
     private readonly object _lock = new object();
     private readonly List<IotFeature> _features = new List<IotFeature>();
 
     /// <summary>
-    /// Which feature owns each shadow key, so two features never overwrite each other's entries.
+    /// One writer per shadow that at least one feature uses, created with the first such feature.
     /// </summary>
-    private readonly Dictionary<string, string> _shadowKeyOwners = new Dictionary<string, string>(StringComparer.Ordinal);
+    private readonly Dictionary<IotShadow, IotShadowWriter> _writers = new Dictionary<IotShadow, IotShadowWriter>();
+
+    /// <summary>
+    /// Which feature owns each section of each shadow, so two features never overwrite each other's entries.
+    /// </summary>
+    private readonly Dictionary<(string Shadow, string Section), string> _sectionOwners =
+        new Dictionary<(string, string), string>();
 
     /// <inheritdoc />
     public string Key { get; }
@@ -64,11 +71,12 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         Func<DateTime> utcNow = null)
     {
         Key = key;
-        _sink = sink ?? throw new ArgumentNullException(nameof(sink));
+        if (sink == null) throw new ArgumentNullException(nameof(sink));
         _entries = (entries ?? IotFeatureFactoryRegistry.Entries).ToList();
+        _sink = new IotTopicGuard(sink, this, _entries.Select(e => e.FeatureKey));
         _getDeviceConfig = getDeviceConfig ?? FindLoadedDeviceConfig;
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
-        _writer = new PushShadowWriter(this, sink, coalesceWindow ?? DefaultCoalesceWindow);
+        _coalesceWindow = coalesceWindow ?? DefaultCoalesceWindow;
 
         var duplicate = _entries.GroupBy(e => e.FeatureKey).FirstOrDefault(g => g.Count() > 1);
         if (duplicate != null)
@@ -141,13 +149,24 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
 
             if (feature is IotStateFeature state)
             {
-                if (_shadowKeyOwners.TryGetValue(state.ShadowKey, out var owner) && owner != state.FeatureKey)
+                if (!IotShadow.IsKnown(state.Shadow))
                 {
-                    this.LogError("IoT feature {feature} wants shadow key {shadowKey}, which {owner} already owns; not added",
-                        state.FeatureKey, state.ShadowKey, owner);
+                    this.LogError("IoT feature {feature} names shadow {shadow}, which is not on the framework's list; not added",
+                        state.FeatureKey, state.Shadow?.Name);
                     return;
                 }
-                _shadowKeyOwners[state.ShadowKey] = state.FeatureKey;
+
+                var section = (state.Shadow.Name, state.SectionKey);
+                if (_sectionOwners.TryGetValue(section, out var owner) && owner != state.FeatureKey)
+                {
+                    this.LogError("IoT feature {feature} wants section {section} of {shadow}, which {owner} already owns; not added",
+                        state.FeatureKey, state.SectionKey, state.Shadow.Name, owner);
+                    return;
+                }
+                _sectionOwners[section] = state.FeatureKey;
+
+                if (!_writers.ContainsKey(state.Shadow))
+                    _writers[state.Shadow] = new IotShadowWriter(this, _sink, state.Shadow, _coalesceWindow);
             }
 
             _features.Add(feature);
@@ -170,23 +189,31 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         if (feature is IotStateFeature added && _sink.IsConnected)
         {
             var current = SafeBuild(added);
-            if (current != null) _writer.Report(added.ShadowKey, added.Device.Key, current);
+            if (current != null) WriterFor(added).Report(added.SectionKey, added.Device.Key, current);
         }
     }
 
     /// <summary>
-    /// Sends every state feature's entry in full. Runs at each connect.
+    /// Sends every state feature's entry in full, one update per shadow. Runs at each connect.
     /// </summary>
     private void ReportAllState()
     {
-        var entries = new List<(string, string, JObject)>();
-        foreach (var feature in Features.OfType<IotStateFeature>())
+        foreach (var shadow in Features.OfType<IotStateFeature>().GroupBy(f => f.Shadow))
         {
-            var current = SafeBuild(feature);
-            if (current != null) entries.Add((feature.ShadowKey, feature.Device.Key, current));
-        }
+            var entries = new List<(string, string, JObject)>();
+            foreach (var feature in shadow)
+            {
+                var current = SafeBuild(feature);
+                if (current != null) entries.Add((feature.SectionKey, feature.Device.Key, current));
+            }
 
-        if (entries.Count > 0) _writer.ReportFull(entries);
+            if (entries.Count > 0) WriterFor(shadow.First()).ReportFull(entries);
+        }
+    }
+
+    private IotShadowWriter WriterFor(IotStateFeature feature)
+    {
+        lock (_lock) return _writers[feature.Shadow];
     }
 
     private JObject SafeBuild(IotStateFeature feature)
@@ -204,7 +231,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
 
     void IIotFeatureHost.ReportState(IotStateFeature feature, JObject entry)
     {
-        _writer.Report(feature.ShadowKey, feature.Device.Key, entry);
+        WriterFor(feature).Report(feature.SectionKey, feature.Device.Key, entry);
     }
 
     void IIotFeatureHost.PublishEvent(IotEventFeature feature, string eventName, string schemaVersion, JObject data, string correlationId)
@@ -223,7 +250,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
             return;
         }
 
-        var topic = IotLimits.EventTopic(_sink.ThingName, feature.FeatureKey, eventName);
+        var topic = IotTopics.Event(_sink.ThingName, feature.FeatureKey, eventName);
         var topicProblem = IotLimits.CheckTopic(topic);
         if (topicProblem != null)
         {
@@ -263,11 +290,22 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     /// <summary>
     /// Sends pending state now instead of at the end of the coalesce window. For tests.
     /// </summary>
-    internal void FlushState() => _writer.Flush();
+    internal void FlushState()
+    {
+        List<IotShadowWriter> writers;
+        lock (_lock) writers = _writers.Values.ToList();
+        foreach (var writer in writers) writer.Flush();
+    }
 
     private static DeviceConfig FindLoadedDeviceConfig(string deviceKey) =>
         ConfigReader.ConfigObject?.Devices?.FirstOrDefault(d =>
             d.Key != null && d.Key.Equals(deviceKey, StringComparison.OrdinalIgnoreCase));
 
-    public void Dispose() => _writer.Dispose();
+    public void Dispose()
+    {
+        lock (_lock)
+        {
+            foreach (var writer in _writers.Values) writer.Dispose();
+        }
+    }
 }

@@ -83,7 +83,7 @@ public class IotFeatureRegistryTests
     }
 
     [Fact]
-    public void TwoFeaturesClaimingTheSameShadowKey_OnlyTheFirstIsAdded()
+    public void TwoFeaturesClaimingTheSameSectionOfAShadow_OnlyTheFirstIsAdded()
     {
         var rival = new IotFeatureFactoryEntry(typeof(ITestReading), "rival", d => new ReadingStateFeature(d, "rival", "readings"));
         var controller = IotTest.Controller(new FakeSink(), new[] { IotTest.Config("dev1", IotTest.OptIn("reading", "rival")) },

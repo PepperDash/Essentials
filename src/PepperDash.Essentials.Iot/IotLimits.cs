@@ -6,20 +6,15 @@ using System.Text.RegularExpressions;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// Names, topics and limits from the Essentials IoT MQTT API (spec 0.1.0) and the AWS IoT Core quotas it cites.
-/// Only the framework uses these; features cannot choose a shadow or a topic.
+/// Names and limits from the Essentials IoT MQTT API (spec 0.1.0) and the AWS IoT Core quotas it cites. Topics are
+/// built by <see cref="IotTopics"/>. Only the framework uses these; features cannot choose a shadow or a topic.
 /// </summary>
 internal static class IotLimits
 {
     /// <summary>
-    /// The named shadow every state feature writes to.
+    /// <c>reported.schemaVersion</c> of each shadow document the framework writes, sent with every full report.
     /// </summary>
-    public const string PushShadowName = "essentials-push";
-
-    /// <summary>
-    /// <c>reported.schemaVersion</c> of the <c>essentials-push</c> document, sent with every full report.
-    /// </summary>
-    public const string PushShadowSchemaVersion = "1.0";
+    public const string ShadowSchemaVersion = "1.0";
 
     /// <summary>
     /// QoS of every publish (spec: QoS 1 everywhere).
@@ -47,7 +42,7 @@ internal static class IotLimits
     public const int MaxTopicSlashes = 7;
 
     /// <summary>
-    /// A feature key, event name or shadow key: lower case, starts with a letter, then letters, digits or dashes.
+    /// A feature key, event name, shadow name or section key: lower case, starts with a letter, then letters, digits or dashes.
     /// Matches one segment of the envelope <c>type</c> pattern.
     /// </summary>
     private static readonly Regex NamePattern = new Regex("^[a-z][a-z0-9-]*$", RegexOptions.Compiled);
@@ -66,12 +61,6 @@ internal static class IotLimits
     /// </summary>
     public static bool IsValidThingName(string thingName) =>
         !string.IsNullOrEmpty(thingName) && thingName.IndexOfAny(new[] { '/', '+', '#' }) < 0;
-
-    public static string PushShadowUpdateTopic(string thingName) =>
-        $"$aws/things/{thingName}/shadow/name/{PushShadowName}/update";
-
-    public static string EventTopic(string thingName, string feature, string eventName) =>
-        $"essentials/v1/{thingName}/evt/{feature}/{eventName}";
 
     public static int Utf8Bytes(string value) => Encoding.UTF8.GetByteCount(value);
 

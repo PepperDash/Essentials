@@ -1,0 +1,53 @@
+using System;
+using System.Collections.Generic;
+using PepperDash.Core;
+using PepperDash.Core.Logging;
+
+namespace PepperDash.Essentials.Iot;
+
+/// <summary>
+/// Sits between the framework and the connection and refuses any topic that is not one the framework builds for its
+/// own fixed shadow list (<see cref="IotShadow.All"/>) or for a registered event feature. Everything the framework
+/// publishes goes through it.
+/// </summary>
+internal sealed class IotTopicGuard : IIotSink
+{
+    private readonly IIotSink _inner;
+    private readonly IKeyed _log;
+    private readonly HashSet<string> _eventFeatureKeys;
+
+    /// <param name="inner">The connection.</param>
+    /// <param name="log">Owner of the log lines.</param>
+    /// <param name="eventFeatureKeys">The registered feature keys an event topic may carry.</param>
+    public IotTopicGuard(IIotSink inner, IKeyed log, IEnumerable<string> eventFeatureKeys)
+    {
+        _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+        _log = log;
+        _eventFeatureKeys = new HashSet<string>(eventFeatureKeys ?? Array.Empty<string>(), StringComparer.Ordinal);
+    }
+
+    /// <inheritdoc />
+    public string ThingName => _inner.ThingName;
+
+    /// <inheritdoc />
+    public bool IsConnected => _inner.IsConnected;
+
+    /// <inheritdoc />
+    public event EventHandler Connected
+    {
+        add => _inner.Connected += value;
+        remove => _inner.Connected -= value;
+    }
+
+    /// <inheritdoc />
+    public void Publish(string topic, string payload, int qos)
+    {
+        if (!IotTopics.IsPublishAllowed(_inner.ThingName, topic, _eventFeatureKeys))
+        {
+            _log.LogError("IoT publish to {topic} refused: not a topic the framework publishes to", topic);
+            return;
+        }
+
+        _inner.Publish(topic, payload, qos);
+    }
+}

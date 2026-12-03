@@ -8,17 +8,18 @@ using PepperDash.Core.Logging;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// Writes <c>reported</c> of the <c>essentials-push</c> shadow. Keeps what it last sent per entry, sends only what
-/// changed, coalesces changes that arrive within the window into one update, and refuses an update that would
-/// take the document over the 8 KB shadow limit.
+/// Writes <c>reported</c> of one shadow from <see cref="IotShadow.All"/>. Keeps what it last sent per entry, sends only
+/// what changed, coalesces changes that arrive within the window into one update, and refuses an update that would
+/// take that shadow's document over the 8 KB shadow limit. There is one writer per shadow in use.
 /// </summary>
 /// <remarks>
-/// Layout: <c>reported.{shadowKey}.{entryKey}</c>, plus <c>reported.schemaVersion</c> on full reports.
+/// Layout: <c>reported.{sectionKey}.{entryKey}</c>, plus <c>reported.schemaVersion</c> on full reports.
 /// </remarks>
-internal sealed class PushShadowWriter : IDisposable
+internal sealed class IotShadowWriter : IDisposable
 {
     private readonly IKeyed _logOwner;
     private readonly IIotSink _sink;
+    private readonly IotShadow _shadow;
     private readonly TimeSpan _coalesceWindow;
     private readonly object _lock = new object();
     private readonly Timer _flushTimer;
@@ -29,17 +30,21 @@ internal sealed class PushShadowWriter : IDisposable
     private readonly JObject _sent = new JObject();
 
     /// <summary>
-    /// The latest entry per (shadowKey, entryKey) not yet sent.
+    /// The latest entry per (sectionKey, entryKey) not yet sent.
     /// </summary>
-    private readonly Dictionary<(string ShadowKey, string EntryKey), JObject> _pending =
+    private readonly Dictionary<(string SectionKey, string EntryKey), JObject> _pending =
         new Dictionary<(string, string), JObject>();
 
     private bool _flushScheduled;
 
-    public PushShadowWriter(IKeyed logOwner, IIotSink sink, TimeSpan coalesceWindow)
+    public IotShadowWriter(IKeyed logOwner, IIotSink sink, IotShadow shadow, TimeSpan coalesceWindow)
     {
+        if (!IotShadow.IsKnown(shadow))
+            throw new ArgumentException($"shadow '{shadow?.Name}' is not one of the framework's shadows", nameof(shadow));
+
         _logOwner = logOwner;
         _sink = sink;
+        _shadow = shadow;
         _coalesceWindow = coalesceWindow;
         _flushTimer = new Timer(_ => Flush(), null, Timeout.Infinite, Timeout.Infinite);
     }
@@ -47,11 +52,16 @@ internal sealed class PushShadowWriter : IDisposable
     /// <summary>
     /// Queues an entry's current state. Sent at the end of the coalesce window as a partial update.
     /// </summary>
-    public void Report(string shadowKey, string entryKey, JObject entry)
+    /// <summary>
+    /// The shadow this writer writes.
+    /// </summary>
+    public IotShadow Shadow => _shadow;
+
+    public void Report(string sectionKey, string entryKey, JObject entry)
     {
         lock (_lock)
         {
-            _pending[(shadowKey, entryKey)] = entry;
+            _pending[(sectionKey, entryKey)] = entry;
 
             if (_flushScheduled) return;
             _flushScheduled = true;
@@ -64,17 +74,17 @@ internal sealed class PushShadowWriter : IDisposable
     /// differ from what this program last sent. Fields this program sent before and no longer has are deleted.
     /// Anything pending is covered by it and dropped.
     /// </summary>
-    public void ReportFull(IEnumerable<(string ShadowKey, string EntryKey, JObject Entry)> entries)
+    public void ReportFull(IEnumerable<(string SectionKey, string EntryKey, JObject Entry)> entries)
     {
         lock (_lock)
         {
             _pending.Clear();
 
-            var reported = new JObject { ["schemaVersion"] = IotLimits.PushShadowSchemaVersion };
-            foreach (var (shadowKey, entryKey, entry) in entries)
+            var reported = new JObject { ["schemaVersion"] = IotLimits.ShadowSchemaVersion };
+            foreach (var (sectionKey, entryKey, entry) in entries)
             {
-                var section = Section(reported, shadowKey);
-                var before = (_sent[shadowKey] as JObject)?[entryKey] as JObject;
+                var section = Section(reported, sectionKey);
+                var before = (_sent[sectionKey] as JObject)?[entryKey] as JObject;
                 var full = (JObject)entry.DeepClone();
                 if (before != null)
                 {
@@ -103,9 +113,9 @@ internal sealed class PushShadowWriter : IDisposable
             var reported = new JObject();
             foreach (var pair in _pending)
             {
-                var before = (_sent[pair.Key.ShadowKey] as JObject)?[pair.Key.EntryKey] as JObject;
+                var before = (_sent[pair.Key.SectionKey] as JObject)?[pair.Key.EntryKey] as JObject;
                 var partial = IotJson.Diff(before, pair.Value);
-                if (partial.HasValues) Section(reported, pair.Key.ShadowKey)[pair.Key.EntryKey] = partial;
+                if (partial.HasValues) Section(reported, pair.Key.SectionKey)[pair.Key.EntryKey] = partial;
             }
             _pending.Clear();
 
@@ -120,14 +130,14 @@ internal sealed class PushShadowWriter : IDisposable
     {
         if (!_sink.IsConnected)
         {
-            _logOwner.LogDebug("IoT not connected; {shadow} update not sent", IotLimits.PushShadowName);
+            _logOwner.LogDebug("IoT not connected; {shadow} update not sent", _shadow.Name);
             return;
         }
 
         if (!IotLimits.IsValidThingName(_sink.ThingName))
         {
             _logOwner.LogError("IoT thing name '{thingName}' cannot be used in a topic; {shadow} update not sent",
-                _sink.ThingName, IotLimits.PushShadowName);
+                _sink.ThingName, _shadow.Name);
             return;
         }
 
@@ -146,29 +156,29 @@ internal sealed class PushShadowWriter : IDisposable
         {
             _logOwner.LogError(
                 "IoT {shadow} update not sent: the document would be {bytes} bytes, over the {limit}-byte shadow limit",
-                IotLimits.PushShadowName, largest, IotLimits.MaxShadowDocumentBytes);
+                _shadow.Name, largest, IotLimits.MaxShadowDocumentBytes);
             return;
         }
 
         try
         {
-            _sink.Publish(IotLimits.PushShadowUpdateTopic(_sink.ThingName), payload, IotLimits.Qos);
+            _sink.Publish(IotTopics.Shadow(_sink.ThingName, _shadow, IotShadowTopic.Update), payload, IotLimits.Qos);
         }
         catch (Exception ex)
         {
-            _logOwner.LogError(ex, "IoT {shadow} update failed to publish", IotLimits.PushShadowName);
+            _logOwner.LogError(ex, "IoT {shadow} update failed to publish", _shadow.Name);
             return;
         }
 
         IotJson.Merge(_sent, reported);
     }
 
-    private static JObject Section(JObject reported, string shadowKey)
+    private static JObject Section(JObject reported, string sectionKey)
     {
-        if (!(reported[shadowKey] is JObject section))
+        if (!(reported[sectionKey] is JObject section))
         {
             section = new JObject();
-            reported[shadowKey] = section;
+            reported[sectionKey] = section;
         }
         return section;
     }

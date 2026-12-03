@@ -107,8 +107,8 @@ internal sealed class ReadingStateFeature : IotStateFeature<ReadingState>
     /// <summary>Lets a test report a state directly, including one the device could not produce.</summary>
     public Func<ReadingState>? Override { get; set; }
 
-    public ReadingStateFeature(EssentialsDevice device, string featureKey = FeatureName, string shadowKey = "readings")
-        : base(featureKey, shadowKey, device)
+    public ReadingStateFeature(EssentialsDevice device, string featureKey = FeatureName, string sectionKey = "readings")
+        : base(featureKey, IotShadow.EssentialsPush, sectionKey, device)
     {
         _device = (ITestReading)device;
     }
