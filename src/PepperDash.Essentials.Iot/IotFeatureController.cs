@@ -108,7 +108,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         if (sink == null) throw new ArgumentNullException(nameof(sink));
         _entries = (entries ?? IotFeatureFactoryRegistry.Entries).ToList();
         _sink = new IotTopicGuard(sink, this, _entries.Select(e => e.FeatureKey));
-        _getDeviceConfig = getDeviceConfig ?? FindLoadedDeviceConfig;
+        _getDeviceConfig = getDeviceConfig ?? IotDeviceConfig.FindLoaded;
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
         _coalesceWindow = coalesceWindow ?? DefaultCoalesceWindow;
         _dispatchInbound = dispatchInbound ?? InOrder;
@@ -616,10 +616,6 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         lock (_lock) writers = _writers.Values.ToList();
         foreach (var writer in writers) writer.Flush();
     }
-
-    private static DeviceConfig FindLoadedDeviceConfig(string deviceKey) =>
-        ConfigReader.ConfigObject?.Devices?.FirstOrDefault(d =>
-            d.Key != null && d.Key.Equals(deviceKey, StringComparison.OrdinalIgnoreCase));
 
     public void Dispose()
     {

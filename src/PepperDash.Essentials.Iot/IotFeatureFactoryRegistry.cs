@@ -65,5 +65,12 @@ internal static class IotFeatureFactoryRegistry
     public static IReadOnlyList<IotFeatureFactoryEntry> Entries { get; } =
         new List<IotFeatureFactoryEntry>
         {
+            // ── Device status ────────────────────────────────────────────────────────
+            new IotFeatureFactoryEntry(
+                typeof(ICommunicationMonitor),
+                CommStatusFeature.FeatureName,
+                d => new CommStatusFeature(d, IotDeviceConfig.FindLoaded(d.Key)?.Type),
+                predicate: CommStatusFeature.Qualifies
+            ),
         };
 }

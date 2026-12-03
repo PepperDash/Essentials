@@ -1,3 +1,5 @@
+using System;
+using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using PepperDash.Essentials.Core.Config;
@@ -36,4 +38,11 @@ internal sealed class IotDeviceConfig
 
         return section.ToObject<IotDeviceConfig>() ?? new IotDeviceConfig();
     }
+
+    /// <summary>
+    /// A device's config in the loaded Essentials config, by key (case-insensitive). Null when there is none.
+    /// </summary>
+    public static DeviceConfig FindLoaded(string deviceKey) =>
+        ConfigReader.ConfigObject?.Devices?.FirstOrDefault(d =>
+            d.Key != null && d.Key.Equals(deviceKey, StringComparison.OrdinalIgnoreCase));
 }
