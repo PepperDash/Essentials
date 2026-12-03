@@ -19,6 +19,8 @@ namespace PepperDash.Essentials.Iot;
 /// envelope. For each shadow in use it subscribes to the shadow's replies and deltas, sends an empty <c>get</c> at
 /// every connect, and hands each desired feature only its own entry. Every topic passes <see cref="IotTopicGuard"/>.
 /// Features reach it only through <see cref="IIotFeatureHost"/>; nothing outside this assembly can publish.
+/// A shadow is in use when a feature here writes it, or when a state feature the processor has switched off wrote
+/// it: at each connect the section of a switched-off feature is deleted if the cloud copy still has it.
 /// </summary>
 /// <remarks>
 /// The <c>iotpush</c> device (<see cref="IotPushDevice"/>) owns one of these and is its sink.
@@ -37,6 +39,12 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     /// The registry entries the processor switches on in its <c>features</c> list.
     /// </summary>
     private readonly IReadOnlyList<IotFeatureFactoryEntry> _enabled;
+
+    /// <summary>
+    /// The state and desired features in the registry that the processor does not switch on. Their sections are
+    /// deleted from the cloud copy at connect.
+    /// </summary>
+    private readonly IReadOnlyList<IotFeatureFactoryEntry> _switchedOff;
     private readonly Func<string, DeviceConfig> _getDeviceConfig;
     private readonly Func<DateTime> _utcNow;
     private readonly TimeSpan _coalesceWindow;
@@ -122,8 +130,26 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         foreach (var unknown in listed.Where(f => _entries.All(e => e.FeatureKey != f)))
             this.LogWarning("IoT feature {feature} in the iotpush features list does not exist; ignored", unknown);
 
+        // A section an enabled feature also declares is that feature's: never deleted for the one switched off.
+        _switchedOff = _entries
+            .Where(e => e.Shadow != null && !listed.Contains(e.FeatureKey))
+            .Where(e => !_enabled.Any(on => on.Shadow == e.Shadow && on.SectionKey == e.SectionKey))
+            .ToList();
+
         _sink.Connected += (s, e) => OnConnected();
         _sink.MessageReceived += (s, message) => _dispatchInbound(() => HandleInbound(message));
+
+        // Watch the shadows switched-off features wrote, so the get reply at each connect shows what to delete.
+        foreach (var shadow in _switchedOff.Select(e => e.Shadow).Distinct())
+        {
+            bool added;
+            lock (_lock)
+            {
+                added = !_writers.ContainsKey(shadow);
+                if (added) _writers[shadow] = new IotShadowWriter(this, _sink, shadow, _coalesceWindow, Counters);
+            }
+            if (added) UseShadow(shadow);
+        }
     }
 
     /// <inheritdoc />
@@ -181,6 +207,16 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
             {
                 this.LogError("IoT feature for {device} has key {actual}, but its registry entry is {expected}; not added",
                     device.Key, feature.FeatureKey, entry.FeatureKey);
+                return;
+            }
+
+            var writes = feature as IotStateFeature;
+            if (writes?.Shadow != entry.Shadow || writes?.SectionKey != entry.SectionKey)
+            {
+                this.LogError("IoT feature {feature} for {device} writes {actual}, but its registry entry says {expected}; not added",
+                    entry.FeatureKey, device.Key,
+                    writes == null ? "no shadow" : $"{writes.Shadow?.Name}.{writes.SectionKey}",
+                    entry.Shadow == null ? "no shadow" : $"{entry.Shadow.Name}.{entry.SectionKey}");
                 return;
             }
 
@@ -439,6 +475,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
                     var desired = document["state"]?["desired"] as JObject;
                     WriterFor(shadow)?.SetDesired(desired);
                     RemoveStaleEntries(shadow, document["state"]?["reported"] as JObject);
+                    RemoveSwitchedOffSections(shadow, document["state"]?["reported"] as JObject);
                     ApplyDesired(shadow, desired, "desired");
                     break;
 
@@ -494,6 +531,23 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         this.LogInformation("IoT {shadow}: removing entries no longer reported: {entries}",
             shadow.Name, string.Join(", ", stale.Select(e => $"{e.SectionKey}.{e.EntryKey}")));
         WriterFor(shadow)?.Remove(stale);
+    }
+
+    /// <summary>
+    /// Deletes, with a null, each section of <paramref name="reported"/> (from the <c>get</c> reply at each connect)
+    /// that belongs to a state or desired feature the processor has switched off. Only <c>reported</c>: what Portal
+    /// wrote in <c>desired</c> is Portal's.
+    /// </summary>
+    private void RemoveSwitchedOffSections(IotShadow shadow, JObject reported)
+    {
+        if (reported == null) return;
+
+        var off = _switchedOff.Where(e => e.Shadow == shadow && reported[e.SectionKey] != null).ToList();
+        if (off.Count == 0) return;
+
+        this.LogInformation("IoT {shadow}: removing the sections of features switched off: {sections}",
+            shadow.Name, string.Join(", ", off.Select(e => $"{e.SectionKey} ({e.FeatureKey})")));
+        WriterFor(shadow)?.RemoveSections(off.Select(e => e.SectionKey).Distinct());
     }
 
     /// <summary>

@@ -87,6 +87,11 @@ internal sealed class CommStatusFeature : IotStateFeature<CommStatusEntry>
 
     public const string Section = "devices";
 
+    /// <summary>
+    /// The shadow the feature writes.
+    /// </summary>
+    public static readonly IotShadow FeatureShadow = IotShadow.EssentialsPush;
+
     private readonly string _deviceType;
     private readonly Func<DateTime> _utcNow;
     private readonly object _lock = new object();
@@ -98,7 +103,7 @@ internal sealed class CommStatusFeature : IotStateFeature<CommStatusEntry>
     /// <param name="deviceType">The device's <c>type</c> in the config; left out when null.</param>
     /// <param name="utcNow">Clock for <c>since</c>. Defaults to <see cref="DateTime.UtcNow"/>.</param>
     public CommStatusFeature(EssentialsDevice device, string deviceType, Func<DateTime> utcNow = null)
-        : base(FeatureName, IotShadow.EssentialsPush, Section, device)
+        : base(FeatureName, FeatureShadow, Section, device)
     {
         if (!(device is ICommunicationMonitor) && !(device is IOnline))
             throw new ArgumentException($"{device.Key} has neither ICommunicationMonitor nor IOnline", nameof(device));

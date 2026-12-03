@@ -124,6 +124,26 @@ internal sealed class IotShadowWriter : IDisposable
     }
 
     /// <summary>
+    /// Deletes whole sections from <c>reported</c> with a null, now. Used for the sections of features the processor
+    /// has switched off.
+    /// </summary>
+    public void RemoveSections(IEnumerable<string> sectionKeys)
+    {
+        lock (_lock)
+        {
+            var reported = new JObject();
+            foreach (var sectionKey in sectionKeys)
+            {
+                foreach (var key in new List<(string SectionKey, string EntryKey)>(_pending.Keys))
+                    if (key.SectionKey == sectionKey) _pending.Remove(key);
+                reported[sectionKey] = JValue.CreateNull();
+            }
+
+            if (reported.HasValues) Send(reported);
+        }
+    }
+
+    /// <summary>
     /// Replaces the known <c>desired</c> with the whole section from a <c>get</c> reply (null when there is none).
     /// </summary>
     public void SetDesired(JObject desired)
