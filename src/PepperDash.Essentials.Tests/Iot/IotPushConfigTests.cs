@@ -26,18 +26,12 @@ public class IotPushConfigTests
         var config = JObject.Parse($@"{{
             ""thingName"": ""{ThingName}"",
             ""mode"": ""direct"",
-            ""endpoint"": ""{Endpoint}"",
-            ""certificate"": ""cert"",
-            ""privateKey"": ""key"",
-            ""rootCa"": ""ca""
+            ""endpoint"": ""{Endpoint}""
         }}").ToObject<IotPushConfig>()!;
 
         config.ThingName.Should().Be(ThingName);
         config.IsDirectMode.Should().BeTrue();
         config.Endpoint.Should().Be(Endpoint);
-        config.Certificate.Should().Be("cert");
-        config.PrivateKey.Should().Be("key");
-        config.RootCa.Should().Be("ca");
         config.Validate().Should().BeEmpty();
     }
 
@@ -49,9 +43,7 @@ public class IotPushConfigTests
             ""mode"": ""Core"",
             ""coreHost"": ""{CoreHost}"",
             ""corePort"": 8883,
-            ""coreCaFile"": ""iot/core-ca.pem"",
-            ""certificate"": ""cert"",
-            ""privateKey"": ""key""
+            ""coreCaFile"": ""iot/core-ca.pem""
         }}").ToObject<IotPushConfig>()!;
 
         config.IsCoreMode.Should().BeTrue();
@@ -129,81 +121,40 @@ public class IotPushConfigTests
     }
 
     [Fact]
-    public void Certificate_and_key_are_required_and_never_echoed()
+    public void Config_has_no_certificate_key_or_root_ca_setting()
     {
-        var config = Direct();
-        config.Certificate = "";
-        config.PrivateKey = " ";
+        var names = typeof(IotPushConfig).GetProperties()
+            .Select(p => p.GetCustomAttributes(typeof(Newtonsoft.Json.JsonPropertyAttribute), false)
+                .Cast<Newtonsoft.Json.JsonPropertyAttribute>().FirstOrDefault()?.PropertyName ?? p.Name)
+            .ToList();
 
-        var problems = config.Validate();
-
-        problems.Should().HaveCount(2);
-        problems.Should().Contain(p => p.StartsWith("certificate is empty"));
-        problems.Should().Contain(p => p.StartsWith("privateKey is empty"));
-    }
-
-    [Fact]
-    public void Problems_never_contain_secret_values()
-    {
-        var config = Direct(rootCa: CaPem);
-        config.ThingName = "bad/thing";
-        config.Endpoint = null!;
-
-        foreach (var problem in config.Validate())
-        {
-            problem.Should().NotContain("BEGIN");
-            problem.Should().NotContain(PrivateKeyPem.Split('\n')[1]);
-        }
-    }
-
-    [Fact]
-    public void Root_ca_is_optional_for_direct()
-    {
-        Direct(rootCa: null).Validate().Should().BeEmpty();
+        names.Should().NotContain(new[] { "certificate", "privateKey", "rootCa" });
+        names.Where(n => n.Contains("cert", StringComparison.OrdinalIgnoreCase) || n.Contains("key", StringComparison.OrdinalIgnoreCase))
+            .Should().BeEmpty("the only certificate-related setting is coreCaFile");
     }
 
     /// <summary>
-    /// The device takes its certificate, key and root CA through Essentials' existing secret references: the device
-    /// factory replaces each one with the stored value before the iotpush factory sees the properties.
+    /// A certificate left in config, as a value or a secret reference, is never used: the device reads only the
+    /// secret store, and with nothing there it does not connect.
     /// </summary>
     [Fact]
-    public void Secret_references_are_replaced_by_the_store_values_before_the_device_is_built()
+    public void A_certificate_in_config_is_never_used()
     {
-        var provider = new MemorySecretProvider("iot-test-secrets");
-        provider.SetSecret("iot.device.cert", CertificatePem);
-        provider.SetSecret("iot.device.key", PrivateKeyPem);
-        provider.SetSecret("iot.rootca", CaPem);
-        SecretsManager.AddSecretProvider(provider.Key, provider);
+        var broker = new FakeBroker().Succeed();
+        var properties = JObject.FromObject(Direct());
+        properties["certificate"] = CertificatePem;
+        properties["privateKey"] = PrivateKeyPem;
+        properties["rootCa"] = new JObject { ["secret"] = new JObject { ["provider"] = "CrestronSecureSecrets", ["key"] = "iot.rootca" } };
+        var emptyStore = new Secrets();
+        emptyStore.Values.Clear();
 
-        IotPushConfig? built = null;
-        Core.DeviceFactory.AddFactoryForType("iotpush-secrets-test", "test", typeof(IotPushDevice), dc =>
-        {
-            built = dc.Properties.ToObject<IotPushConfig>();
-            return null!;
-        });
+        var device = new IotPushDevice("iot", "AWS IoT", properties.ToObject<IotPushConfig>()!, () => null!,
+            broker.Create, (d, t) => Task.CompletedTask, emptyStore.Read);
 
-        JObject Ref(string key) => new() { ["secret"] = new JObject { ["provider"] = provider.Key, ["key"] = key } };
-        var properties = new JObject
-        {
-            ["thingName"] = ThingName,
-            ["mode"] = "direct",
-            ["endpoint"] = Endpoint,
-            ["certificate"] = Ref("iot.device.cert"),
-            ["privateKey"] = Ref("iot.device.key"),
-            ["rootCa"] = Ref("iot.rootca"),
-        };
-        var deviceConfig = new DeviceConfig { Key = "iot", Name = "AWS IoT", Type = "iotpush-secrets-test", Properties = properties };
-
-        Core.DeviceFactory.GetDevice(deviceConfig);
-
-        built.Should().NotBeNull();
-        built!.Certificate.Should().Be(CertificatePem);
-        built.PrivateKey.Should().Be(PrivateKeyPem);
-        built.RootCa.Should().Be(CaPem);
-        built.Validate().Should().BeEmpty();
-
-        // The loaded config keeps the references, not the values.
-        properties["privateKey"]!["secret"]!["key"]!.Value<string>().Should().Be("iot.device.key");
+        device.StartConnection().Should().BeFalse();
+        Thread.Sleep(50);
+        broker.Attempts.Should().BeEmpty();
+        emptyStore.Reads.Should().BeEquivalentTo("iot.device.cert", "iot.device.key", "iot.rootca");
     }
 
     [Fact]
@@ -226,39 +177,5 @@ public class IotPushConfigTests
         iot.ThingName.Should().Be(ThingName);
         iot.IsConnected.Should().BeFalse();
         iot.Should().BeAssignableTo<Core.DeviceTypeInterfaces.IIotPushController>();
-    }
-
-    private sealed class MemorySecretProvider : ISecretProvider
-    {
-        private readonly Dictionary<string, string> _values = new();
-
-        public MemorySecretProvider(string key) => Key = key;
-
-        public string Key { get; }
-        public string Description => "test";
-
-        public bool SetSecret(string key, object value)
-        {
-            _values[key] = (string)value;
-            return true;
-        }
-
-        public ISecret GetSecret(string key) => _values.TryGetValue(key, out var v) ? new Secret(this, key, v) : null!;
-
-        public bool TestSecret(string key) => _values.ContainsKey(key);
-
-        private sealed class Secret : ISecret
-        {
-            public Secret(ISecretProvider provider, string key, object value)
-            {
-                Provider = provider;
-                Key = key;
-                Value = value;
-            }
-
-            public ISecretProvider Provider { get; }
-            public string Key { get; }
-            public object Value { get; }
-        }
     }
 }

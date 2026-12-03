@@ -129,15 +129,41 @@ internal static class IotConnectionTest
     public static string PrivateKeyPem => DeviceCert.Value.Key;
     public static string CaPem => CaCert.Value.Cert;
 
-    public static IotPushConfig Direct(string? rootCa = null) => new()
+    public static IotPushConfig Direct() => new()
     {
         ThingName = ThingName,
         Mode = "direct",
         Endpoint = Endpoint,
-        Certificate = CertificatePem,
-        PrivateKey = PrivateKeyPem,
-        RootCa = rootCa,
     };
+
+    /// <summary>The device certificate and key, and optionally a root CA, as read from the secret store.</summary>
+    public static IotCredentials Credentials(string? rootCa = null) => new(CertificatePem, PrivateKeyPem, rootCa);
+
+    /// <summary>
+    /// A stand-in secret store holding the device certificate and key, and the root CA when given. Set a value to
+    /// null to leave it out.
+    /// </summary>
+    public sealed class Secrets
+    {
+        public Dictionary<string, string?> Values { get; } = new()
+        {
+            ["iot.device.cert"] = CertificatePem,
+            ["iot.device.key"] = PrivateKeyPem,
+        };
+
+        public ConcurrentQueue<string> Reads { get; } = new();
+
+        public Secrets(string? rootCa = null)
+        {
+            if (rootCa != null) Values["iot.rootca"] = rootCa;
+        }
+
+        public string? Read(string key)
+        {
+            Reads.Enqueue(key);
+            return Values.TryGetValue(key, out var value) ? value : null;
+        }
+    }
 
     public static IotPushConfig ViaCore(string coreCaFile, int port = 443) => new()
     {
@@ -146,8 +172,6 @@ internal static class IotConnectionTest
         CoreHost = CoreHost,
         CorePort = port,
         CoreCaFile = coreCaFile,
-        Certificate = CertificatePem,
-        PrivateKey = PrivateKeyPem,
     };
 
     /// <summary>A self-signed certificate and its RSA key, both PEM, the key in the PKCS#1 form AWS issues.</summary>

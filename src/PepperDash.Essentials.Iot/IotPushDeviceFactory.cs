@@ -7,8 +7,7 @@ using PepperDash.Essentials.Core.Config;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// Builds the <see cref="IotPushDevice"/> from an <c>iotpush</c> device in config. Essentials' device factory has
-/// already replaced each secret reference in the properties with its value.
+/// Builds the <see cref="IotPushDevice"/> from an <c>iotpush</c> device in config.
 /// </summary>
 public class IotPushDeviceFactory : EssentialsDeviceFactory<IotPushDevice>
 {
@@ -30,7 +29,6 @@ public class IotPushDeviceFactory : EssentialsDeviceFactory<IotPushDevice>
         }
         catch (Exception e)
         {
-            // The exception, not the properties: they hold the private key.
             Debug.LogError(e, "Error building IoT push device {key}", dc?.Key);
             return null;
         }

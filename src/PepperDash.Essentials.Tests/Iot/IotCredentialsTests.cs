@@ -1,0 +1,226 @@
+using System.Collections.Concurrent;
+using FluentAssertions;
+using PepperDash.Essentials.Core;
+using PepperDash.Essentials.Iot;
+using Xunit;
+using static PepperDash.Essentials.Tests.Iot.IotConnectionTest;
+
+namespace PepperDash.Essentials.Tests.Iot;
+
+/// <summary>
+/// The certificate, key and root CA come only from the encrypted secret store, under fixed keys. When the certificate
+/// or key is missing or unreadable, nothing connects, and no message carries a secret value.
+/// </summary>
+public class IotCredentialsTests
+{
+    private static string KeyLine => PrivateKeyPem.Split('\n')[1];
+    private static string CertLine => CertificatePem.Split('\n')[1];
+
+    [Fact]
+    public void TheKeysAreFixed_InTheEncryptedStore()
+    {
+        IotCredentials.ProviderKey.Should().Be("CrestronSecureSecrets");
+        IotCredentials.CertificateKey.Should().Be("iot.device.cert");
+        IotCredentials.PrivateKeyKey.Should().Be("iot.device.key");
+        IotCredentials.RootCaKey.Should().Be("iot.rootca");
+    }
+
+    [Fact]
+    public void ReadsTheCertificateKeyAndRootCa()
+    {
+        var credentials = IotCredentials.Read(new Secrets(rootCa: CaPem).Read, out var problems);
+
+        problems.Should().BeEmpty();
+        credentials!.CertificatePem.Should().Be(CertificatePem);
+        credentials.PrivateKeyPem.Should().Be(PrivateKeyPem);
+        credentials.RootCaPem.Should().Be(CaPem);
+    }
+
+    [Fact]
+    public void WithNoRootCa_TheTrustStoreIsUsed()
+    {
+        var credentials = IotCredentials.Read(new Secrets().Read, out var problems);
+
+        problems.Should().BeEmpty();
+        credentials!.RootCaPem.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("iot.device.cert")]
+    [InlineData("iot.device.key")]
+    public void AMissingCertificateOrKey_IsAProblemNamingTheKey(string missing)
+    {
+        var store = new Secrets(rootCa: CaPem);
+        store.Values[missing] = null;
+
+        var credentials = IotCredentials.Read(store.Read, out var problems);
+
+        credentials.Should().BeNull();
+        problems.Should().ContainSingle().Which.Should().StartWith($"{missing} is not in the CrestronSecureSecrets store");
+    }
+
+    [Fact]
+    public void AStoreThatIsNotAvailable_IsAProblem()
+    {
+        var credentials = IotCredentials.Read(
+            key => throw new InvalidOperationException("the CrestronSecureSecrets store is not available on this processor"),
+            out var problems);
+
+        credentials.Should().BeNull();
+        problems.Should().Contain(p => p.Contains("not available"));
+    }
+
+    [Fact]
+    public void AnUnreadableCertificateOrRootCa_IsAProblemThatDoesNotEchoIt()
+    {
+        var store = new Secrets(rootCa: "-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----");
+        store.Values["iot.device.key"] = PrivateKeyPem.Replace(KeyLine, "AAAA");
+
+        var credentials = IotCredentials.Read(store.Read, out var problems);
+
+        credentials.Should().BeNull();
+        problems.Should().HaveCount(2);
+        problems.Should().OnlyContain(p => !p.Contains("BEGIN") && !p.Contains(KeyLine) && !p.Contains(CertLine));
+    }
+
+    [Fact]
+    public void TheDefaultReader_UsesTheCrestronSecureSecretsProvider()
+    {
+        var provider = TestSecureStore.Provider;
+        provider.SetSecret("iot.device.cert", CertificatePem);
+
+        IotCredentials.ReadFromSecureStore("iot.device.cert").Should().Be(CertificatePem);
+        IotCredentials.ReadFromSecureStore("iot.not-there").Should().BeNull();
+    }
+
+    /// <summary>One in-memory provider registered as CrestronSecureSecrets for this test assembly.</summary>
+    private static class TestSecureStore
+    {
+        public static readonly MemorySecretProvider Provider = Register();
+
+        private static MemorySecretProvider Register()
+        {
+            var provider = new MemorySecretProvider(IotCredentials.ProviderKey);
+            SecretsManager.AddSecretProvider(provider.Key, provider);
+            return (MemorySecretProvider)SecretsManager.GetSecretProviderByKey(provider.Key);
+        }
+    }
+
+    internal sealed class MemorySecretProvider : ISecretProvider
+    {
+        private readonly ConcurrentDictionary<string, string> _values = new();
+
+        public MemorySecretProvider(string key) => Key = key;
+
+        public string Key { get; }
+        public string Description => "test";
+
+        public bool SetSecret(string key, object value)
+        {
+            _values[key] = (string)value;
+            return true;
+        }
+
+        public ISecret GetSecret(string key) => _values.TryGetValue(key, out var v) ? new Secret(this, key, v) : null!;
+
+        public bool TestSecret(string key) => _values.ContainsKey(key);
+
+        private sealed class Secret : ISecret
+        {
+            public Secret(ISecretProvider provider, string key, object value)
+            {
+                Provider = provider;
+                Key = key;
+                Value = value;
+            }
+
+            public ISecretProvider Provider { get; }
+            public string Key { get; }
+            public object Value { get; }
+        }
+    }
+}
+
+/// <summary>
+/// <c>iotreload</c>: re-reads the store and reconnects with what it holds now; stays disconnected when the certificate
+/// or key is gone. Its answer never holds a secret value.
+/// </summary>
+public class IotReloadTests : IDisposable
+{
+    private readonly FakeBroker _broker = new();
+    private readonly Secrets _store = new(rootCa: CaPem);
+    private readonly IotPushDevice _device;
+
+    public IotReloadTests()
+    {
+        _device = new IotPushDevice("iot", "AWS IoT", Direct(), () => null!, _broker.Create,
+            (d, t) => Task.CompletedTask, _store.Read);
+    }
+
+    public void Dispose() => _device.StopConnection();
+
+    [Fact]
+    public void TheCommandIsAdded()
+    {
+        TestInitializer.Console.HasCommand("iotreload").Should().BeTrue();
+    }
+
+    [Fact]
+    public void AtStart_NothingConnectsWhenTheStoreHasNoCertificate()
+    {
+        _store.Values.Remove("iot.device.cert");
+
+        _device.StartConnection().Should().BeFalse();
+
+        Thread.Sleep(50);
+        _broker.Attempts.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Reload_ReadsTheStoreAgainAndReconnectsWithTheNewCertificate()
+    {
+        _broker.Succeed(2);
+        _device.StartConnection().Should().BeTrue();
+        WaitUntil(() => _device.IsConnected, "connect");
+        var first = _broker.Latest;
+
+        var (newCert, newKey) = MakeCertificate("device renewed");
+        _store.Values["iot.device.cert"] = newCert;
+        _store.Values["iot.device.key"] = newKey;
+
+        var answer = _device.Reload();
+
+        WaitUntil(() => _broker.Clients.Count == 2 && _device.IsConnected, "reconnect");
+        first.DisconnectCalled.Should().BeTrue();
+        _broker.Attempts.Last().ClientCertificate.Subject.Should().Be("CN=device renewed");
+        answer.Should().StartWith("IoT: certificate and key re-read from the CrestronSecureSecrets store");
+        answer.Should().NotContain("BEGIN");
+    }
+
+    [Fact]
+    public void Reload_WithTheKeyGone_DisconnectsAndStaysDisconnected()
+    {
+        _broker.Succeed(2);
+        _device.StartConnection();
+        WaitUntil(() => _device.IsConnected, "connect");
+
+        _store.Values["iot.device.key"] = null;
+        var answer = _device.Reload();
+
+        _device.IsConnected.Should().BeFalse();
+        Thread.Sleep(50);
+        _broker.Clients.Should().ContainSingle();
+        answer.Should().StartWith("IoT: not connecting.").And.Contain("iot.device.key is not in the CrestronSecureSecrets store");
+    }
+
+    [Fact]
+    public void Reload_NeverPrintsASecretValue()
+    {
+        _store.Values["iot.device.key"] = "-----BEGIN RSA PRIVATE KEY-----\nc2VjcmV0\n-----END RSA PRIVATE KEY-----";
+
+        var answer = _device.Reload();
+
+        answer.Should().NotContain("c2VjcmV0").And.NotContain("BEGIN")
+            .And.NotContain(CertificatePem.Split('\n')[1]);
+    }
+}

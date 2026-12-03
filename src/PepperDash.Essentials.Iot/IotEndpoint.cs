@@ -49,15 +49,16 @@ internal sealed class IotEndpoint
 
     /// <summary>
     /// The CA that signs the server's certificate, as PEM, or null to use the processor's trust store. direct: the
-    /// root CA from the secret store, if given. core: the core CA file, read now so a replaced file is picked up at
-    /// the next attempt.
+    /// root CA from the secret store, if it holds one. core: the core CA file, read now so a replaced file is picked
+    /// up at the next attempt.
     /// </summary>
     /// <param name="config">The device config.</param>
+    /// <param name="rootCaPem">The root CA from the secret store, or null.</param>
     /// <param name="fileFolder">The program's file folder, for a relative <see cref="IotPushConfig.CoreCaFile"/>.</param>
-    public static string ServerCaPem(IotPushConfig config, string fileFolder)
+    public static string ServerCaPem(IotPushConfig config, string rootCaPem, string fileFolder)
     {
         if (config.IsDirectMode)
-            return string.IsNullOrWhiteSpace(config.RootCa) ? null : config.RootCa;
+            return string.IsNullOrWhiteSpace(rootCaPem) ? null : rootCaPem;
 
         var path = CoreCaPath(config.CoreCaFile, fileFolder);
         if (!File.Exists(path))

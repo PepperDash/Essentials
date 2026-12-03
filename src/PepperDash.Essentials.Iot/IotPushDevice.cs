@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using PepperDash.Core.Logging;
@@ -13,6 +15,11 @@ namespace PepperDash.Essentials.Iot;
 /// certificate, client ID = thing name, QoS 1, reconnects with backoff. Devices opted in through
 /// <c>properties.iot</c> are reported through the features they qualify for; nothing else can publish.
 /// </summary>
+/// <remarks>
+/// The device certificate, its key and the optional root CA are read only from the encrypted secret store
+/// (<see cref="IotCredentials"/>), at program start and by the <c>iotreload</c> console command. When the certificate
+/// or key is missing nothing connects.
+/// </remarks>
 [Description("Connects Essentials to AWS IoT, directly or through a site Greengrass core, and reports opted-in devices")]
 [ConfigSnippet(@"{
     ""key"": ""iot"",
@@ -22,10 +29,7 @@ namespace PepperDash.Essentials.Iot;
     ""properties"": {
         ""thingName"": ""<env>-ggv2-<companyId>-<deviceId>"",
         ""mode"": ""direct"",
-        ""endpoint"": ""<prefix>-ats.iot.<region>.amazonaws.com"",
-        ""certificate"": { ""secret"": { ""provider"": ""CrestronSecureSecrets"", ""key"": ""iot.device.cert"" } },
-        ""privateKey"": { ""secret"": { ""provider"": ""CrestronSecureSecrets"", ""key"": ""iot.device.key"" } },
-        ""rootCa"": { ""secret"": { ""provider"": ""CrestronSecureSecrets"", ""key"": ""iot.rootca"" } }
+        ""endpoint"": ""<prefix>-ats.iot.<region>.amazonaws.com""
     }
 }")]
 public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
@@ -34,6 +38,8 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
 
     private readonly IotMqttConnection _connection;
     private readonly IotFeatureController _features;
+    private readonly Func<string, string> _readSecret;
+    private volatile bool _programStopping;
 
     /// <summary>
     /// The processor's AWS IoT thing name; also the MQTT client ID.
@@ -62,14 +68,14 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
 
     /// <param name="key">Device key.</param>
     /// <param name="name">Device name.</param>
-    /// <param name="config">Device properties, with secret references already replaced by their values.</param>
+    /// <param name="config">Device properties.</param>
     public IotPushDevice(string key, string name, IotPushConfig config)
-        : this(key, name, config, () => Global.FilePathPrefix, null, null)
+        : this(key, name, config, () => Global.FilePathPrefix, null, null, IotCredentials.ReadFromSecureStore)
     {
     }
 
     /// <summary>
-    /// For tests: a stand-in MQTT client and delay.
+    /// For tests: a stand-in MQTT client, delay and secret store.
     /// </summary>
     internal IotPushDevice(
         string key,
@@ -77,9 +83,11 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
         IotPushConfig config,
         Func<string> fileFolder,
         Func<IIotMqttClient> createClient,
-        Func<TimeSpan, CancellationToken, Task> delay)
+        Func<TimeSpan, CancellationToken, Task> delay,
+        Func<string, string> readSecret)
         : base(key, name)
     {
+        _readSecret = readSecret ?? throw new ArgumentNullException(nameof(readSecret));
         _connection = new IotMqttConnection(this, config ?? new IotPushConfig(), fileFolder, createClient, delay);
         IsConnectedFeedback = new BoolFeedback("isConnected", () => _connection.IsConnected);
 
@@ -97,7 +105,14 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
         // Subscribed after the handlers above, so the feedback is current before the full report goes out.
         _features = new IotFeatureController(key, this);
 
-        IotProgramStop.Subscribe(() => _connection.Stop(StopTimeout));
+        IotProgramStop.Subscribe(() =>
+        {
+            _programStopping = true;
+            _connection.Stop(StopTimeout);
+        });
+
+        IotConsole.AddCommand(s => IotConsole.Respond(Reload()), "iotreload",
+            "Re-reads the IoT certificate and key from the secret store and reconnects");
     }
 
     /// <inheritdoc />
@@ -106,16 +121,52 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     /// <summary>
     /// Starts connecting once every device has been activated and has had its features added.
     /// </summary>
-    protected override void Initialize()
+    protected override void Initialize() => StartConnection();
+
+    /// <summary>
+    /// Reads the credentials from the secret store and starts connecting. False, with each problem logged, when they
+    /// or the config cannot be used; nothing connects then.
+    /// </summary>
+    internal bool StartConnection() => StartConnection(out _);
+
+    private bool StartConnection(out IReadOnlyList<string> problems)
     {
-        if (_connection.Start())
-            this.LogInformation("IoT starting: thing {thing}, {endpoint}", ThingName, _connection.Endpoint.Description);
+        var credentials = IotCredentials.Read(_readSecret, out problems);
+        if (credentials == null)
+        {
+            foreach (var problem in problems) this.LogError("IoT credentials: {problem}", problem);
+            this.LogError("IoT not connecting: the device certificate and key come only from the {store} store",
+                IotCredentials.ProviderKey);
+            return false;
+        }
+
+        if (!_connection.Start(credentials))
+        {
+            problems = new[] { "the iotpush config cannot be used; the problems are in the log" };
+            return false;
+        }
+
+        this.LogInformation("IoT starting: thing {thing}, {endpoint}", ThingName, _connection.Endpoint.Description);
+        return true;
     }
 
     /// <summary>
-    /// For tests: start without waiting for every device to activate.
+    /// The <c>iotreload</c> console command: re-reads the credentials from the secret store, drops the connection and
+    /// connects again with them. When they cannot be used it stays disconnected. The answer never holds a secret value.
     /// </summary>
-    internal bool StartConnection() => _connection.Start();
+    internal string Reload()
+    {
+        if (_programStopping) return "IoT: the program is stopping; nothing reloaded";
+
+        this.LogInformation("IoT reload: re-reading the certificate and key from the {store} store", IotCredentials.ProviderKey);
+        _connection.Stop(StopTimeout);
+
+        if (!StartConnection(out var problems))
+            return "IoT: not connecting." + string.Concat(problems.Select(p => Environment.NewLine + "  " + p));
+
+        return $"IoT: certificate and key re-read from the {IotCredentials.ProviderKey} store; connecting to {_connection.Endpoint.Description}";
+    }
+
 
     /// <summary>
     /// For tests: stop and wait for the disconnect.

@@ -39,13 +39,13 @@ public class IotEndpointTests
     [Fact]
     public void Direct_trusts_the_root_ca_from_the_store_when_given()
     {
-        IotEndpoint.ServerCaPem(Direct(rootCa: CaPem), null!).Should().Be(CaPem);
+        IotEndpoint.ServerCaPem(Direct(), CaPem, null!).Should().Be(CaPem);
     }
 
     [Fact]
     public void Direct_without_a_root_ca_uses_the_processor_trust_store()
     {
-        IotEndpoint.ServerCaPem(Direct(rootCa: null), null!).Should().BeNull();
+        IotEndpoint.ServerCaPem(Direct(), null, null!).Should().BeNull();
     }
 
     [Fact]
@@ -54,7 +54,7 @@ public class IotEndpointTests
         using var folder = new TempFolder();
         folder.Write("iot/core-ca.pem", CaPem);
 
-        IotEndpoint.ServerCaPem(ViaCore("iot/core-ca.pem"), folder.Path).Should().Be(CaPem);
+        IotEndpoint.ServerCaPem(ViaCore("iot/core-ca.pem"), CaPem + "ignored", folder.Path).Should().Be(CaPem);
     }
 
     [Fact]
@@ -63,7 +63,7 @@ public class IotEndpointTests
         using var folder = new TempFolder();
         var path = folder.Write("core-ca.pem", CaPem);
 
-        IotEndpoint.ServerCaPem(ViaCore(path), "/somewhere/else").Should().Be(CaPem);
+        IotEndpoint.ServerCaPem(ViaCore(path), null, "/somewhere/else").Should().Be(CaPem);
     }
 
     [Fact]
@@ -71,7 +71,7 @@ public class IotEndpointTests
     {
         using var folder = new TempFolder();
 
-        var act = () => IotEndpoint.ServerCaPem(ViaCore("missing.pem"), folder.Path);
+        var act = () => IotEndpoint.ServerCaPem(ViaCore("missing.pem"), null, folder.Path);
 
         act.Should().Throw<InvalidOperationException>().WithMessage($"core CA file not found: {Path.Combine(folder.Path, "missing.pem")}");
     }

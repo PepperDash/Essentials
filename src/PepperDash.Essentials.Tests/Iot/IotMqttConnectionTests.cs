@@ -48,12 +48,13 @@ public class IotMqttConnectionTests : IDisposable
     private readonly ConcurrentQueue<TimeSpan> _delays = new();
     private readonly List<IotMqttConnection> _connections = new();
     private DateTime _now = new(2026, 12, 2, 12, 0, 0, DateTimeKind.Utc);
+    private readonly IotCredentials _credentials = Credentials(rootCa: CaPem);
 
     private IotMqttConnection Make(IotPushConfig? config = null, string? folder = null)
     {
         var connection = new IotMqttConnection(
             new LogOwner(),
-            config ?? Direct(rootCa: CaPem),
+            config ?? Direct(),
             () => folder!,
             _broker.Create,
             (delay, token) =>
@@ -78,7 +79,7 @@ public class IotMqttConnectionTests : IDisposable
         config.ThingName = null!;
         var connection = Make(config);
 
-        connection.Start().Should().BeFalse();
+        connection.Start(_credentials).Should().BeFalse();
 
         Thread.Sleep(50);
         _broker.Attempts.Should().BeEmpty();
@@ -93,7 +94,7 @@ public class IotMqttConnectionTests : IDisposable
         var connected = 0;
         connection.Connected += (s, e) => connected++;
 
-        connection.Start().Should().BeTrue();
+        connection.Start(_credentials).Should().BeTrue();
         WaitUntil(() => connection.IsConnected, "connect");
 
         var attempt = _broker.Attempts.Should().ContainSingle().Subject;
@@ -115,7 +116,7 @@ public class IotMqttConnectionTests : IDisposable
         _broker.Succeed();
         var connection = Make(ViaCore("iot/core-ca.pem", 8883), folder.Path);
 
-        connection.Start();
+        connection.Start(_credentials);
         WaitUntil(() => connection.IsConnected, "connect");
 
         var attempt = _broker.Attempts.Should().ContainSingle().Subject;
@@ -132,7 +133,7 @@ public class IotMqttConnectionTests : IDisposable
         using var folder = new TempFolder();
         var connection = Make(ViaCore("missing.pem"), folder.Path);
 
-        connection.Start();
+        connection.Start(_credentials);
         WaitUntil(() => _delays.Count >= 3, "retries");
 
         _broker.Attempts.Should().BeEmpty();
@@ -145,7 +146,7 @@ public class IotMqttConnectionTests : IDisposable
         _broker.Fail(3).Succeed();
         var connection = Make();
 
-        connection.Start();
+        connection.Start(_credentials);
         WaitUntil(() => connection.IsConnected, "connect");
 
         _broker.Attempts.Should().HaveCount(4);
@@ -156,7 +157,7 @@ public class IotMqttConnectionTests : IDisposable
     public void Publish_is_dropped_while_disconnected()
     {
         var connection = Make();
-        connection.Start();
+        connection.Start(_credentials);
         WaitUntil(() => _broker.Attempts.Count == 1, "attempt");
 
         connection.Publish("topic/a", "{}", 1);
@@ -170,7 +171,7 @@ public class IotMqttConnectionTests : IDisposable
     {
         _broker.Succeed();
         var connection = Make();
-        connection.Start();
+        connection.Start(_credentials);
         WaitUntil(() => connection.IsConnected, "connect");
 
         _broker.PublishGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -195,7 +196,7 @@ public class IotMqttConnectionTests : IDisposable
         connection.Connected += (s, e) => events.Enqueue("connected");
         connection.Disconnected += (s, e) => events.Enqueue("disconnected");
 
-        connection.Start();
+        connection.Start(_credentials);
         WaitUntil(() => connection.IsConnected, "first connect");
         var first = _broker.Latest;
 
@@ -213,7 +214,7 @@ public class IotMqttConnectionTests : IDisposable
     {
         _broker.Succeed(3);
         var connection = Make();
-        connection.Start();
+        connection.Start(_credentials);
 
         for (var i = 1; i <= 2; i++)
         {
@@ -230,7 +231,7 @@ public class IotMqttConnectionTests : IDisposable
     {
         _broker.Fail(2).Succeed(2);
         var connection = Make();
-        connection.Start();
+        connection.Start(_credentials);
         WaitUntil(() => connection.IsConnected, "connect");
 
         _now = _now.AddMinutes(5);
@@ -245,7 +246,7 @@ public class IotMqttConnectionTests : IDisposable
     {
         _broker.Succeed(2);
         var connection = Make();
-        connection.Start();
+        connection.Start(_credentials);
         WaitUntil(() => connection.IsConnected, "connect");
 
         _broker.PublishGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -268,7 +269,7 @@ public class IotMqttConnectionTests : IDisposable
         var connection = Make();
         var disconnected = 0;
         connection.Disconnected += (s, e) => disconnected++;
-        connection.Start();
+        connection.Start(_credentials);
         WaitUntil(() => connection.IsConnected, "connect");
 
         connection.Stop(TimeSpan.FromSeconds(5));
@@ -291,7 +292,7 @@ public class IotMqttConnectionTests : IDisposable
         var subscribedAtConnected = new ConcurrentQueue<int>();
         connection.Connected += (s, e) => subscribedAtConnected.Enqueue(_broker.Subscribed.Count);
 
-        connection.Start();
+        connection.Start(_credentials);
         WaitUntil(() => connection.IsConnected, "connect");
         _broker.Latest.Drop();
         WaitUntil(() => _broker.Clients.Count == 2 && connection.IsConnected, "reconnect");
@@ -306,7 +307,7 @@ public class IotMqttConnectionTests : IDisposable
     {
         _broker.Succeed();
         var connection = Make();
-        connection.Start();
+        connection.Start(_credentials);
         WaitUntil(() => connection.IsConnected, "connect");
 
         connection.Subscribe(Delta);
@@ -325,7 +326,7 @@ public class IotMqttConnectionTests : IDisposable
         var connection = Make();
         connection.Subscribe(Delta);
 
-        connection.Start();
+        connection.Start(_credentials);
         WaitUntil(() => connection.IsConnected, "connect");
 
         connection.Publish("topic/a", "{}", 1);
@@ -340,7 +341,7 @@ public class IotMqttConnectionTests : IDisposable
         connection.Subscribe(Delta);
         var received = new ConcurrentQueue<IotInboundMessage>();
         connection.MessageReceived += (s, m) => received.Enqueue(m);
-        connection.Start();
+        connection.Start(_credentials);
         WaitUntil(() => connection.IsConnected, "connect");
 
         _broker.Latest.Deliver(Delta, "{\"state\":{}}");
@@ -358,7 +359,7 @@ public class IotMqttConnectionTests : IDisposable
         connection.Subscribe(Delta);
         var received = new ConcurrentQueue<IotInboundMessage>();
         connection.MessageReceived += (s, m) => received.Enqueue(m);
-        connection.Start();
+        connection.Start(_credentials);
         WaitUntil(() => connection.IsConnected, "connect");
 
         _broker.Latest.Deliver("$aws/things/other/shadow/update/delta", "{}");
@@ -375,7 +376,7 @@ public class IotMqttConnectionTests : IDisposable
         var connection = Make();
         connection.Subscribe(Delta);
         connection.MessageReceived += (s, m) => throw new InvalidOperationException("handler bug");
-        connection.Start();
+        connection.Start(_credentials);
         WaitUntil(() => connection.IsConnected, "connect");
 
         _broker.Latest.Deliver(Delta, "{}");
@@ -391,7 +392,7 @@ public class IotMqttConnectionTests : IDisposable
         _broker.Succeed();
         var connection = Make();
         connection.Connected += (s, e) => throw new InvalidOperationException("handler bug");
-        connection.Start();
+        connection.Start(_credentials);
         WaitUntil(() => connection.IsConnected, "connect");
 
         connection.Publish("topic/a", "{}", 1);
@@ -407,8 +408,8 @@ public class IotPushDeviceTests : IDisposable
 
     public IotPushDeviceTests()
     {
-        _device = new IotPushDevice("iot", "AWS IoT", Direct(rootCa: CaPem), () => null!, _broker.Create,
-            (d, t) => Task.CompletedTask);
+        _device = new IotPushDevice("iot", "AWS IoT", Direct(), () => null!, _broker.Create,
+            (d, t) => Task.CompletedTask, new Secrets(rootCa: CaPem).Read);
     }
 
     public void Dispose() => _device.StopConnection();

@@ -5,14 +5,13 @@ using Newtonsoft.Json;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// Properties of the <c>iotpush</c> device: where the processor's MQTT connection goes and which certificate it uses.
+/// Properties of the <c>iotpush</c> device: where the processor's MQTT connection goes.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The certificate, its private key and the root CA are Essentials secret references
-/// (<c>{ "secret": { "provider": "CrestronSecureSecrets", "key": "..." } }</c>). Essentials' device factory replaces
-/// each reference with the stored value before the device is built, so this class only ever sees the PEM text, and
-/// config holds no secret. The values are loaded into the encrypted store with essentials-devtools.
+/// No certificate, key or root CA is in config, as a value or a reference: they are read only from the encrypted
+/// secret store (<see cref="IotCredentials"/>). The only certificate-related setting is <see cref="CoreCaFile"/>, the
+/// public CA of the site core's broker.
 /// </para>
 /// <para>Key names are provisional until the team settles the config shape.</para>
 /// </remarks>
@@ -73,25 +72,6 @@ public class IotPushConfig
     public string CoreCaFile { get; set; }
 
     /// <summary>
-    /// The device certificate (PEM), from an Essentials secret reference.
-    /// </summary>
-    [JsonProperty("certificate")]
-    public string Certificate { get; set; }
-
-    /// <summary>
-    /// The device certificate's private key (PEM), from an Essentials secret reference.
-    /// </summary>
-    [JsonProperty("privateKey")]
-    public string PrivateKey { get; set; }
-
-    /// <summary>
-    /// direct, optional: the root CA (PEM, Amazon Root CA 1) from an Essentials secret reference. When absent, the
-    /// processor's own trust store is used.
-    /// </summary>
-    [JsonProperty("rootCa")]
-    public string RootCa { get; set; }
-
-    /// <summary>
     /// Whether <see cref="Mode"/> is <c>core</c>. Case is ignored.
     /// </summary>
     [JsonIgnore]
@@ -104,8 +84,7 @@ public class IotPushConfig
     public bool IsDirectMode => string.Equals(Mode?.Trim(), DirectMode, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// What is wrong with the config, one message per problem; empty when it can be used. Messages never contain a
-    /// secret value.
+    /// What is wrong with the config, one message per problem; empty when it can be used.
     /// </summary>
     public IReadOnlyList<string> Validate()
     {
@@ -134,11 +113,6 @@ public class IotPushConfig
         {
             problems.Add($"mode '{Mode}' is not '{DirectMode}' or '{CoreMode}'");
         }
-
-        if (string.IsNullOrWhiteSpace(Certificate))
-            problems.Add("certificate is empty: check its secret reference and that the secret is in the store");
-        if (string.IsNullOrWhiteSpace(PrivateKey))
-            problems.Add("privateKey is empty: check its secret reference and that the secret is in the store");
 
         return problems;
     }

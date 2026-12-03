@@ -35,7 +35,7 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly Func<DateTime> _utcNow;
     private readonly IotReconnectBackoff _backoff = new IotReconnectBackoff();
-    private readonly CancellationTokenSource _stop = new CancellationTokenSource();
+    private CancellationTokenSource _stop = new CancellationTokenSource();
     private readonly ConcurrentQueue<Outgoing> _queue = new ConcurrentQueue<Outgoing>();
     private readonly SemaphoreSlim _queued = new SemaphoreSlim(0);
     private readonly object _startLock = new object();
@@ -49,6 +49,7 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
 
     private Task _run;
     private volatile bool _isConnected;
+    private volatile IotCredentials _credentials;
 
     /// <inheritdoc />
     public string ThingName => _config.ThingName;
@@ -95,14 +96,29 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     }
 
     /// <summary>
-    /// Checks the config and starts connecting in the background. False, with each problem logged, when the config
-    /// cannot be used; nothing connects then.
+    /// Whether the connection is running: connected, or trying to connect.
     /// </summary>
-    public bool Start()
+    public bool IsRunning
+    {
+        get { lock (_startLock) return _run != null; }
+    }
+
+    /// <summary>
+    /// Checks the config and starts connecting in the background with <paramref name="credentials"/>. False, with
+    /// each problem logged, when the config cannot be used or there are no credentials; nothing connects then. Does
+    /// nothing when already running.
+    /// </summary>
+    public bool Start(IotCredentials credentials)
     {
         lock (_startLock)
         {
             if (_run != null) return true;
+
+            if (credentials == null)
+            {
+                _log.LogError("IoT not connecting: no device certificate and key");
+                return false;
+            }
 
             var problems = _config.Validate();
             if (problems.Count > 0)
@@ -114,21 +130,26 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
             }
 
             Endpoint = IotEndpoint.From(_config);
-            _run = Task.Run(() => RunAsync(_stop.Token));
+            _credentials = credentials;
+            var stop = _stop.Token;
+            _run = Task.Run(() => RunAsync(stop));
             return true;
         }
     }
 
     /// <summary>
-    /// Disconnects and stops reconnecting. Waits up to <paramref name="timeout"/> for the disconnect.
+    /// Disconnects and stops reconnecting. Waits up to <paramref name="timeout"/> for the disconnect. <see cref="Start"/>
+    /// can be called again afterwards.
     /// </summary>
     public void Stop(TimeSpan timeout)
     {
         Task run;
+        CancellationTokenSource stop;
         lock (_startLock)
         {
             run = _run;
-            if (!_stop.IsCancellationRequested) _stop.Cancel();
+            stop = _stop;
+            if (!stop.IsCancellationRequested) stop.Cancel();
         }
 
         try
@@ -138,6 +159,13 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
         catch (AggregateException)
         {
             // RunAsync logs its own failures.
+        }
+
+        lock (_startLock)
+        {
+            if (_run != run) return;
+            _run = null;
+            _stop = new CancellationTokenSource();
         }
     }
 
@@ -215,8 +243,9 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     /// </summary>
     private async Task RunOneConnectionAsync(CancellationToken stop)
     {
+        var credentials = _credentials;
         using var client = _createClient();
-        using var certificate = LoadClientCertificate(_config.Certificate, _config.PrivateKey);
+        using var certificate = LoadClientCertificate(credentials.CertificatePem, credentials.PrivateKeyPem);
 
         var lost = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         client.ConnectionLost += (s, reason) => lost.TrySetResult(reason);
@@ -227,7 +256,7 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
             Endpoint = Endpoint,
             ClientId = _config.ThingName,
             ClientCertificate = certificate,
-            ServerCaPem = IotEndpoint.ServerCaPem(_config, _fileFolder()),
+            ServerCaPem = IotEndpoint.ServerCaPem(_config, credentials.RootCaPem, _fileFolder()),
         };
 
         using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop))
@@ -443,7 +472,6 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     public void Dispose()
     {
         Stop(TimeSpan.FromSeconds(5));
-        _stop.Dispose();
         _queued.Dispose();
     }
 
