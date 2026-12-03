@@ -67,6 +67,15 @@ public static class Debug
         get { return websocketLoggingLevelSwitch.MinimumLevel; }
     }
 
+    /// <summary>
+    /// The minimum log level for messages to be sent to the console sink: the level <c>appdebug</c> and
+    /// <see cref="SetDebugLevel(LogEventLevel, int)"/> set.
+    /// </summary>
+    public static LogEventLevel ConsoleMinimumLogLevel
+    {
+        get { return consoleLoggingLevelSwitch.MinimumLevel; }
+    }
+
     private static readonly DebugWebsocketSink websocketSink;
 
     /// <summary>
