@@ -151,7 +151,7 @@ public class RatingFeatureTests
         room.Rate(eSessionRating.Up, at: local);
 
         SingleData(sink)["receivedAt"]!.Value<string>().Should()
-            .Be(local.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"));
+            .Be(local.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture));
     }
 
     [Fact]
