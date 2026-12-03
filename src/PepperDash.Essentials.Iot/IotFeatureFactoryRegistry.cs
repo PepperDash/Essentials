@@ -110,6 +110,16 @@ internal static class IotFeatureFactoryRegistry
                 sectionKey: CommStatusFeature.Section
             ),
 
+            // ── Program settings (desired) ───────────────────────────────────────────
+            new IotFeatureFactoryEntry(
+                typeof(IotPushDevice),
+                DebugLevelFeature.FeatureName,
+                d => new DebugLevelFeature(d),
+                predicate: DebugLevelFeature.Qualifies,
+                shadow: DebugLevelFeature.FeatureShadow,
+                sectionKey: DebugLevelFeature.Section
+            ),
+
             // ── Room events ──────────────────────────────────────────────────────────
             new IotFeatureFactoryEntry(
                 typeof(IHasSessionFeedback),
