@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using PepperDash.Essentials.Core;
+using PepperDash.Essentials.Core.DeviceTypeInterfaces;
 
 namespace PepperDash.Essentials.Iot;
 
@@ -71,6 +72,13 @@ internal static class IotFeatureFactoryRegistry
                 CommStatusFeature.FeatureName,
                 d => new CommStatusFeature(d, IotDeviceConfig.FindLoaded(d.Key)?.Type),
                 predicate: CommStatusFeature.Qualifies
+            ),
+
+            // ── Room events ──────────────────────────────────────────────────────────
+            new IotFeatureFactoryEntry(
+                typeof(IHasSessionFeedback),
+                RatingFeature.FeatureName,
+                d => new RatingFeature(d)
             ),
         };
 }
