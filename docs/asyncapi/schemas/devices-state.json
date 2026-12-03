@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "essentials-push shadow (reported): devices (feature comm-status)",
+  "description": "Communication status and identity of every device the processor reports, in the `devices` section of the `essentials-push` shadow. Feature `comm-status`, for any device with `ICommunicationMonitor` or `IOnline`. Keyed by Essentials device key; objects merge on update, so an update carries only the devices and fields that changed. At every connect each entry is sent in full; an entry the processor no longer reports (a device removed from the config or dropped from IoT) is sent as `null`, and when the processor switches comm-status off the whole section is sent as `null`. A complete entry has `name` and `status`. In a partial update a field that is gone (for example a `message` that became blank) is sent as `null`; the field types here describe the document, not those deletions. Source: src/PepperDash.Essentials.Iot/Features/CommStatusFeature.cs; `ICommunicationMonitor` and `IStatusMonitor` / `MonitorStatus` (src/PepperDash.Essentials.Core/Monitoring/Interfaces.cs), `IOnline` (src/PepperDash.Essentials.Core/Devices/IOnline.cs), `IDeviceInfoProvider` / `DeviceInfo` (src/PepperDash.Essentials.Core/Device Info/DeviceInfo.cs). Portal: devices and status under the processor, via the shadow-changes pipeline; serial or MAC kept for later matching.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "$ref": "./common.json#/$defs/shadowVersion"
+    },
+    "devices": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "One entry per reporting device, keyed by Essentials device key. `null` deletes the whole section (the feature was switched off).",
+      "propertyNames": {
+        "$ref": "./common.json#/$defs/essentialsKey"
+      },
+      "additionalProperties": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The device's `Name` in Essentials."
+          },
+          "type": {
+            "type": "string",
+            "description": "The Essentials device type key from config (the `type` the factory was built from)."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "warning",
+              "error",
+              "unknown"
+            ],
+            "description": "From `MonitorStatus`: IsOk → ok, InWarning → warning, InError → error, StatusUnknown → unknown. Devices with only `IOnline`: online → ok, offline → error."
+          },
+          "online": {
+            "type": "boolean",
+            "description": "`IStatusMonitor.IsOnlineFeedback`, or `IOnline.IsOnline` for a device with only `IOnline`. Nested under the device, never at the top of `reported`: Portal reads a top-level `online` as polled liveness."
+          },
+          "message": {
+            "type": "string",
+            "description": "`IStatusMonitor.Message`. Omitted when blank."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+            "description": "When `status` last changed, as seen by this program run: UTC, whole seconds, `YYYY-MM-DDTHH:MM:SSZ`, invariant culture."
+          },
+          "identity": {
+            "$ref": "./common.json#/$defs/deviceIdentity"
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "schemaVersion": "1.0",
+      "devices": {
+        "display-1": {
+          "name": "Main Display",
+          "type": "samsungmdc",
+          "status": "ok",
+          "online": true,
+          "message": "OK",
+          "since": "2026-11-06T14:02:11Z",
+          "identity": {
+            "serialNumber": "0ABC123456",
+            "macAddress": "00:00:5e:00:53:01",
+            "hostName": "display-1",
+            "ipAddress": "192.0.2.21",
+            "firmwareVersion": "T-KTM2DEUC-1020.3"
+          }
+        },
+        "codec-1": {
+          "name": "Room Codec",
+          "type": "ciscoroomos",
+          "status": "error",
+          "online": false,
+          "message": "Connection refused",
+          "since": "2026-11-06T13:40:00Z"
+        }
+      }
+    },
+    {
+      "devices": {
+        "codec-1": {
+          "status": "ok",
+          "online": true,
+          "since": "2026-11-06T14:05:00Z"
+        },
+        "display-2": null
+      }
+    },
+    {
+      "devices": null
+    }
+  ]
+}

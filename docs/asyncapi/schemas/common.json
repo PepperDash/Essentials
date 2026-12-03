@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Shared definitions",
+  "$defs": {
+    "deviceIdentity": {
+      "title": "Device identity",
+      "description": "What a device reports about itself, from Essentials `IDeviceInfoProvider` / `DeviceInfo` (src/PepperDash.Essentials.Core/Device Info/DeviceInfo.cs). Serial number is the identifier Portal matches on; MAC address when there is no serial. Fields the device does not provide, or gives blank, are omitted; values are passed through as the device gave them, except the MAC address, which is normalized.",
+      "type": "object",
+      "properties": {
+        "serialNumber": {
+          "type": "string"
+        },
+        "macAddress": {
+          "type": "string",
+          "description": "Lower-case, colon separated, e.g. `00:00:5e:00:53:01`. Any common layout the device gives (`AA-BB-…`, `aabb.ccdd.eeff`, `AABBCCDDEEFF`) is normalized to this; anything else is omitted.",
+          "pattern": "^([0-9a-f]{2}:){5}[0-9a-f]{2}$"
+        },
+        "hostName": {
+          "type": "string"
+        },
+        "ipAddress": {
+          "type": "string"
+        },
+        "firmwareVersion": {
+          "type": "string"
+        }
+      }
+    },
+    "essentialsKey": {
+      "title": "Essentials key",
+      "description": "A device or room key from the Essentials configuration. Unique within one processor, not globally.",
+      "type": "string",
+      "minLength": 1
+    },
+    "user": {
+      "title": "User reference",
+      "description": "The person behind an action, when known. From a Portal user (acknowledging help, pushing config) or a touchpanel sign-in.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Portal user id when the action came from Portal."
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "shadowVersion": {
+      "title": "Shadow schema version",
+      "description": "Version of the shadow document schema, `major.minor`. Same rules as the envelope `schemaVersion`.",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$"
+    }
+  }
+}

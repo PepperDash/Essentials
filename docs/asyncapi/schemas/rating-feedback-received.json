@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "rating.feedback-received (data)",
+  "description": "The `data` of a `rating.feedback-received` event: one session rating a room took, sent once when it arrives. Follows an existing room plugin's implementation: rating 0 none / 1 up / 2 down, what was rated, who was signed in, and when. Source: src/PepperDash.Essentials.Iot/Features/RatingFeature.cs; `IHasSessionFeedback.SessionFeedbackReceived` / `SessionFeedbackEventArgs` / `eSessionRating` (src/PepperDash.Essentials.Core/DeviceTypeInterfaces/). Every rating is sent as the room raised it, including 0 and one with nobody signed in. Not queued while the processor is offline: a rating raised then is dropped and logged. `deviceName` added in spec 0.3.0 (additive; the event is unreleased, so its schemaVersion stays 1.0).",
+  "type": "object",
+  "required": [
+    "deviceKey",
+    "rating",
+    "context",
+    "receivedAt"
+  ],
+  "properties": {
+    "deviceKey": {
+      "$ref": "./common.json#/$defs/essentialsKey",
+      "description": "The device (usually the room) that took the rating. The topic names the processor, not the device."
+    },
+    "deviceName": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The device's `Name` in Essentials, as people see it. Omitted when the device has none."
+    },
+    "rating": {
+      "type": "integer",
+      "enum": [
+        0,
+        1,
+        2
+      ],
+      "description": "0 none (no answer, for example the shutdown prompt timed out), 1 up, 2 down. Fixed numbers: never renumbered."
+    },
+    "context": {
+      "type": "string",
+      "minLength": 1,
+      "description": "What was rated, e.g. `session` (the default) or `tutorial`. Ratings with different contexts answer different questions and must not be averaged together."
+    },
+    "user": {
+      "$ref": "./common.json#/$defs/user",
+      "description": "Who was signed in when the rating was given (a touchpanel sign-in: `name` only). Omitted when nobody was."
+    },
+    "receivedAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "description": "When the room received the rating: UTC, whole seconds, `YYYY-MM-DDTHH:MM:SSZ`, invariant culture. The envelope `timestamp` is when the message was created."
+    }
+  },
+  "examples": [
+    {
+      "deviceKey": "room-1",
+      "deviceName": "Room 1",
+      "rating": 1,
+      "context": "session",
+      "user": {
+        "name": "Example User"
+      },
+      "receivedAt": "2026-12-02T15:00:00Z"
+    },
+    {
+      "deviceKey": "room-1",
+      "deviceName": "Room 1",
+      "rating": 0,
+      "context": "session",
+      "receivedAt": "2026-12-02T16:30:00Z"
+    }
+  ]
+}

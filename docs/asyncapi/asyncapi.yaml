@@ -1,0 +1,369 @@
+asyncapi: 3.0.0
+id: urn:pepperdash:portal:essentials-iot-mqtt-api
+info:
+  title: Essentials IoT MQTT API
+  version: 0.3.0
+  description: |
+    MQTT contract between a Crestron processor running PepperDash Essentials v3 and Portal, direct to AWS IoT Core or
+    through a site Greengrass core. Written from the processor's point of view: `send` = Essentials publishes,
+    `receive` = Essentials subscribes. This document holds only what is decided; a feature is added when its message
+    shape is approved. The implementation is `src/PepperDash.Essentials.Iot`.
+
+    **Conventions**
+
+    | | |
+    |---|---|
+    | Thing name / client id | `{env}-ggv2-{companyId}-{deviceId}` (the Portal device id). Always the MQTT client id. Appears in every topic. |
+    | Where the processor connects | From Essentials config only, the `iotpush` device: `mode` `direct` (`endpoint`, the account's ATS data endpoint) or `core` (`coreHost`, `corePort`, `coreCaFile`). Greengrass discovery is not used (parked). |
+    | Ports | Direct to AWS IoT Core: 443 only, ALPN `x-amzn-mqtt-ca`. Site core broker: 443 (default) or 8883, the two ports a Greengrass broker listens on; any other `corePort` is a config error and nothing connects. |
+    | Credentials | The device certificate, its private key and the optional root CA come only from the processor's encrypted secret store. A `certificate`, `privateKey` or `rootCa` property, or any value that looks like PEM, in the `iotpush` config is a config error: it is logged by property name (never the value) and nothing connects until it is removed. |
+    | MQTT version | 3.1.1 (the core broker). TLS 1.2 with the device certificate. `cleanSession` false, keep-alive 60 s. MQTT 5 features are not used. |
+    | Features | The processor switches features on by key in the `iotpush` device's `features` list (`comm-status`, `rating`, `debug-level`). A device is reported by every switched-on feature it qualifies for, unless its own `iot.enabled` is false. With the `iotpush` device's `enabled` false nothing connects and nothing is sent; cloud data is left as it is. |
+    | State | Named shadows from a fixed list (only `essentials-push` so far). Each state or desired feature owns one section of one shadow: `reported.{section}.{key}` and `desired.{section}.{key}`, where `{key}` is the Essentials device key. Collections are objects keyed by id (an update merges objects and replaces arrays). `null` deletes a key. Updates are partial: only what changed. Every full report carries `reported.schemaVersion`. |
+    | Desired | Portal writes `desired.{section}.{key}` (one field or many). The processor reads it from the `get` reply at connect and from each `update/delta`, applies it if valid, then reports what it now holds under `reported.{section}.{key}`, so the delta clears. Invalid or unknown entries are logged and ignored. The processor never writes `desired`. |
+    | At every connect | For each shadow in use, the processor subscribes to `update/delta`, `get/accepted`, `get/rejected`, `update/accepted` and `update/rejected`; sends every entry in full (with `schemaVersion`); then publishes an empty `get`. From the `get/accepted` reply it applies `desired`, deletes (with `null`) entries in its own sections that it no longer reports, and deletes the whole section of any state or desired feature the processor has switched off. `get/rejected` with code 404 means the shadow has no document yet. |
+    | Events and commands | `essentials/v1/{thingName}/evt/{feature}/{event}` and `.../cmd/{feature}/{command}`; replies on `.../accepted` and `.../rejected` with `correlationId` = the request's `messageId`. Every one carries the envelope (`schemas/envelope.json`). Events are sent once and not queued while the processor is offline (dropped, logged and counted). No command is defined yet. |
+    | Timestamps | Every timestamp Essentials creates is UTC, ISO 8601 with `Z`, formatted with the invariant culture (the processor's culture cannot change it): the envelope `timestamp` with milliseconds (`2026-12-02T15:04:05.678Z`), state and event data (`since`, `receivedAt`) in whole seconds (`2026-12-02T15:04:05Z`). Values a device reports about itself are passed through as the device gave them. |
+    | Versioning | `schemaVersion` `major.minor` in every payload. Minor = additive, receivers ignore unknown fields (no schema uses `additionalProperties: false`). Major = new topic version `essentials/v2/...` or new shadow name. |
+    | QoS | 1 on every publish. Duplicates are dropped by `messageId` (events) or are idempotent (shadow reported state). |
+    | Inbound limits | The processor drops unread any inbound message over 64 KB, refuses JSON nested deeper than 32 levels or that is not one JSON object, and refuses a single desired entry over 8 KB. |
+    | AWS limits that bind | Topic ≤ 256 bytes, ≤ 7 slashes · payload ≤ 128 KB · shadow document ≤ 8 KB (adjustable quota) · 20 shadow requests/s per shadow · 100 publishes/s per connection. No documented cap on named shadows per thing. The processor refuses to send a shadow update that would take the document over 8 KB, or an event payload over 128 KB. |
+
+    **Features in this version**
+
+    | Feature key | Kind | Where | Since |
+    |---|---|---|---|
+    | `comm-status` | state | shadow `essentials-push`, section `devices`, one entry per device | 0.1.0 |
+    | `rating` | event | `essentials/v1/{thingName}/evt/rating/feedback-received` | 0.2.0; `deviceName` added in 0.3.0 |
+    | `debug-level` | desired | shadow `essentials-push`, section `debug`, one entry keyed by the `iotpush` device key | 0.3.0 |
+  tags:
+    - name: shadow
+      description: State kept in a named shadow.
+    - name: event
+      description: Sent once, in the envelope, on an event topic.
+
+servers:
+  aws-iot-core:
+    host: '{iotEndpoint}:443'
+    protocol: secure-mqtt
+    protocolVersion: '3.1.1'
+    title: AWS IoT Core (direct)
+    description: The account's ATS data endpoint, from `iotpush.endpoint` (`mode` `direct`). Port 443 only. TLS 1.2, X.509 client certificate, ALPN `x-amzn-mqtt-ca`.
+    variables:
+      iotEndpoint:
+        description: Per-environment endpoint host, e.g. `a1b2c3d4e5f6g7-ats.iot.us-east-1.amazonaws.com`.
+    bindings:
+      mqtt:
+        clientId: '{thingName}'
+        cleanSession: false
+        keepAlive: 60
+  greengrass-core:
+    host: '{coreHost}:{brokerPort}'
+    protocol: secure-mqtt
+    protocolVersion: '3.1.1'
+    title: Greengrass core (site)
+    description: The site core's MQTT broker, from `iotpush.coreHost` and `iotpush.corePort` (`mode` `core`); its server certificate is checked against the CA in `iotpush.coreCaFile`. Discovery is not used. Same device certificate; the core checks it against the company's thing-name pattern. The core's bridge relays the shadow topics to IoT Core.
+    variables:
+      coreHost:
+        description: The core broker's host on the site network. Must be a name the core's server certificate carries.
+      brokerPort:
+        description: 443 (default) or 8883. Any other value is a config error.
+        default: '443'
+        enum: ['443', '8883']
+    bindings:
+      mqtt:
+        clientId: '{thingName}'
+        cleanSession: false
+        keepAlive: 60
+
+channels:
+  pushShadowUpdate:
+    address: $aws/things/{thingName}/shadow/name/essentials-push/update
+    title: essentials-push shadow update
+    description: |
+      Processor publishes `{"state": {"reported": {...}}}`: in full at every connect (with `schemaVersion`), then only
+      the keys that changed, collected for about a second into one update. `null` deletes an entry or a whole section.
+      Portal writes `desired` on this same topic; the processor never does.
+    parameters:
+      thingName: { $ref: '#/components/parameters/thingName' }
+    messages:
+      pushReported: { $ref: '#/components/messages/pushReported' }
+    tags: [{ name: shadow }]
+  pushShadowUpdateAccepted:
+    address: $aws/things/{thingName}/shadow/name/essentials-push/update/accepted
+    title: essentials-push update accepted
+    description: AWS confirms an update, the processor's or Portal's, with the new `version` (standard shadow response document). The processor keeps its copy of `desired` from it, for the 8 KB size check.
+    parameters:
+      thingName: { $ref: '#/components/parameters/thingName' }
+    messages:
+      shadowAccepted: { $ref: '#/components/messages/shadowAccepted' }
+    tags: [{ name: shadow }]
+  pushShadowUpdateRejected:
+    address: $aws/things/{thingName}/shadow/name/essentials-push/update/rejected
+    title: essentials-push update rejected
+    description: AWS rejects an update (bad JSON, over 8 KB, version conflict). Standard shadow error document. Logged and counted.
+    parameters:
+      thingName: { $ref: '#/components/parameters/thingName' }
+    messages:
+      shadowRejected: { $ref: '#/components/messages/shadowRejected' }
+    tags: [{ name: shadow }]
+  pushShadowUpdateDelta:
+    address: $aws/things/{thingName}/shadow/name/essentials-push/update/delta
+    title: essentials-push delta
+    description: AWS sends the fields of `desired` that differ from `reported`, under `state`, as `{section}.{key}.{field}`. The processor hands each entry to the desired feature that owns the section, then reports what it applied.
+    parameters:
+      thingName: { $ref: '#/components/parameters/thingName' }
+    messages:
+      pushDelta: { $ref: '#/components/messages/pushDelta' }
+    tags: [{ name: shadow }]
+  pushShadowGet:
+    address: $aws/things/{thingName}/shadow/name/essentials-push/get
+    title: essentials-push get
+    description: Empty publish, at every connect after the full report, and when the shadow is first used while connected.
+    parameters:
+      thingName: { $ref: '#/components/parameters/thingName' }
+    messages:
+      shadowGet: { $ref: '#/components/messages/shadowGet' }
+    tags: [{ name: shadow }]
+  pushShadowGetAccepted:
+    address: $aws/things/{thingName}/shadow/name/essentials-push/get/accepted
+    title: essentials-push document
+    description: The whole shadow document (`state.desired`, `state.reported`, `state.delta`, `version`, `metadata`). The processor applies `desired`, deletes entries it no longer reports in its own sections, and deletes the sections of features switched off.
+    parameters:
+      thingName: { $ref: '#/components/parameters/thingName' }
+    messages:
+      shadowDocument: { $ref: '#/components/messages/shadowDocument' }
+    tags: [{ name: shadow }]
+  pushShadowGetRejected:
+    address: $aws/things/{thingName}/shadow/name/essentials-push/get/rejected
+    title: essentials-push get rejected
+    description: AWS answers the get with an error. Code 404 means the shadow has no document yet (logged as information); anything else is logged as a warning.
+    parameters:
+      thingName: { $ref: '#/components/parameters/thingName' }
+    messages:
+      shadowRejected: { $ref: '#/components/messages/shadowRejected' }
+    tags: [{ name: shadow }]
+  ratingFeedbackReceived:
+    address: essentials/v1/{thingName}/evt/rating/feedback-received
+    title: Session rating received
+    description: |
+      One message per session rating a room takes (thumbs up or down, or no answer), sent when the room receives it.
+      Feature `rating`, from any device with `IHasSessionFeedback`. Not queued while offline.
+    parameters:
+      thingName: { $ref: '#/components/parameters/thingName' }
+    messages:
+      ratingFeedbackReceived: { $ref: '#/components/messages/ratingFeedbackReceived' }
+    tags: [{ name: event }]
+
+operations:
+  reportPushShadow:
+    action: send
+    channel: { $ref: '#/channels/pushShadowUpdate' }
+    title: Report the essentials-push sections
+    summary: '`devices` (comm-status) on every status change, `debug` (debug-level) after each applied change, and all of it in full at connect.'
+    bindings: { mqtt: { qos: 1, retain: false } }
+  receiveUpdateAccepted:
+    action: receive
+    channel: { $ref: '#/channels/pushShadowUpdateAccepted' }
+    title: Update accepted
+  receiveUpdateRejected:
+    action: receive
+    channel: { $ref: '#/channels/pushShadowUpdateRejected' }
+    title: Update rejected
+  receiveDelta:
+    action: receive
+    channel: { $ref: '#/channels/pushShadowUpdateDelta' }
+    title: Receive what Portal changed in desired
+  getPushShadow:
+    action: send
+    channel: { $ref: '#/channels/pushShadowGet' }
+    title: Get the shadow at connect
+    bindings: { mqtt: { qos: 1 } }
+  receivePushShadow:
+    action: receive
+    channel: { $ref: '#/channels/pushShadowGetAccepted' }
+    title: Receive the shadow document
+  receiveGetRejected:
+    action: receive
+    channel: { $ref: '#/channels/pushShadowGetRejected' }
+    title: Get rejected
+  sendRatingFeedbackReceived:
+    action: send
+    channel: { $ref: '#/channels/ratingFeedbackReceived' }
+    title: Send a session rating
+    summary: Once per rating, when the room receives it.
+    bindings: { mqtt: { qos: 1, retain: false } }
+
+components:
+  parameters:
+    thingName:
+      description: '`{env}-ggv2-{companyId}-{deviceId}`, e.g. `dev-e01-ggv2-00000000-0000-4000-8000-000000000000-0123456789abcdef01234567`.'
+  messages:
+    pushReported:
+      name: pushReported
+      title: essentials-push reported
+      summary: '`devices`: comm status and identity per device, keyed by Essentials device key. `debug`: the program''s console debug level, keyed by the iotpush device key.'
+      contentType: application/json
+      payload:
+        type: object
+        required: [state]
+        properties:
+          state:
+            type: object
+            required: [reported]
+            properties:
+              reported:
+                allOf:
+                  - $ref: './schemas/devices-state.json'
+                  - $ref: './schemas/debug-level.json'
+      examples:
+        - name: fullReportAtConnect
+          summary: The full report at connect, with comm-status and debug-level switched on.
+          payload:
+            state:
+              reported:
+                schemaVersion: '1.0'
+                devices:
+                  display-1:
+                    name: Main Display
+                    type: samsungmdc
+                    status: ok
+                    online: true
+                    message: OK
+                    since: '2026-12-02T14:02:11Z'
+                    identity:
+                      hostName: display-1
+                      ipAddress: 192.0.2.21
+                debug:
+                  iot:
+                    level: Information
+        - name: debugLevelApplied
+          summary: After Portal set the level to Debug.
+          payload:
+            state:
+              reported:
+                debug:
+                  iot:
+                    level: Debug
+        - name: featureSwitchedOff
+          summary: At connect, after comm-status was taken out of iotpush.features and the cloud copy still had its section.
+          payload:
+            state:
+              reported:
+                devices: null
+    pushDelta:
+      name: pushDelta
+      title: essentials-push delta
+      summary: The fields of desired that differ from reported, by section and key.
+      contentType: application/json
+      payload:
+        type: object
+        required: [state]
+        properties:
+          state: { $ref: './schemas/debug-level.json' }
+          metadata: { type: object }
+          version: { type: integer }
+          timestamp: { type: integer }
+      examples:
+        - name: setDebugLevel
+          summary: Portal wrote desired.debug.iot.level = Debug.
+          payload:
+            state:
+              debug:
+                iot:
+                  level: Debug
+            version: 12
+            timestamp: 1796223845
+    ratingFeedbackReceived:
+      name: ratingFeedbackReceived
+      title: rating.feedback-received
+      summary: 'One session rating: device key and name, rating 0 none / 1 up / 2 down, context, signed-in user, when received.'
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: './schemas/envelope.json'
+          - type: object
+            properties:
+              type: { const: rating.feedback-received }
+              schemaVersion: { const: '1.0' }
+              data: { $ref: './schemas/rating-feedback-received.json' }
+      examples:
+        - name: thumbsUp
+          summary: A thumbs up with someone signed in.
+          payload:
+            type: rating.feedback-received
+            schemaVersion: '1.0'
+            messageId: 3f1c2b9e-8d4a-4f6e-9c1b-2a7d5e8f0a11
+            timestamp: '2026-12-02T15:00:00.123Z'
+            data:
+              deviceKey: room-1
+              deviceName: Room 1
+              rating: 1
+              context: session
+              user: { name: Example User }
+              receivedAt: '2026-12-02T15:00:00Z'
+    shadowAccepted:
+      name: shadowAccepted
+      title: Shadow update accepted (AWS)
+      contentType: application/json
+      payload: { $ref: '#/components/schemas/awsShadowAccepted' }
+    shadowRejected:
+      name: shadowRejected
+      title: Shadow error (AWS)
+      contentType: application/json
+      payload: { $ref: '#/components/schemas/awsShadowError' }
+      examples:
+        - name: noDocumentYet
+          summary: The get reply for a shadow never written.
+          payload:
+            code: 404
+            message: "No shadow exists with name: 'essentials-push'"
+    shadowGet:
+      name: shadowGet
+      title: Shadow get (empty)
+      contentType: application/json
+      payload: { type: object }
+    shadowDocument:
+      name: shadowDocument
+      title: Shadow document (AWS)
+      contentType: application/json
+      payload: { $ref: '#/components/schemas/awsShadowDocument' }
+  schemas:
+    envelope:
+      $ref: './schemas/envelope.json'
+    awsShadowAccepted:
+      description: AWS shadow accepted response document.
+      type: object
+      required: [state, version, timestamp]
+      properties:
+        state: { type: object }
+        metadata: { type: object }
+        version: { type: integer }
+        timestamp: { type: integer }
+        clientToken: { type: string }
+    awsShadowError:
+      description: AWS shadow error response document.
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: integer }
+        message: { type: string }
+        timestamp: { type: integer }
+        clientToken: { type: string }
+    awsShadowDocument:
+      description: AWS shadow get/accepted document.
+      type: object
+      required: [state, version]
+      properties:
+        state:
+          type: object
+          properties:
+            desired: { $ref: './schemas/debug-level.json' }
+            reported:
+              allOf:
+                - $ref: './schemas/devices-state.json'
+                - $ref: './schemas/debug-level.json'
+            delta: { type: object }
+        metadata: { type: object }
+        version: { type: integer }
+        timestamp: { type: integer }

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Message envelope",
+  "description": "Every event, command, request and response carries these fields; the payload under `data` changes per message type. Shadow documents do not use it. The one event defined so far is `rating.feedback-received`; no command is defined yet.",
+  "type": "object",
+  "required": [
+    "type",
+    "schemaVersion",
+    "messageId",
+    "timestamp",
+    "data"
+  ],
+  "properties": {
+    "type": {
+      "type": "string",
+      "description": "Message type, `<feature>.<name>`. Matches the last two topic levels for events and commands; `command.accepted` / `command.rejected` for command results.",
+      "pattern": "^[a-z][a-z0-9-]*\\.[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+      "examples": [
+        "rating.feedback-received",
+        "help.acknowledge",
+        "command.accepted"
+      ]
+    },
+    "schemaVersion": {
+      "type": "string",
+      "description": "Version of this message's `data` schema, `major.minor`. Additive changes bump minor. A breaking change bumps major and moves to a new topic version (`essentials/v2/...`).",
+      "pattern": "^[0-9]+\\.[0-9]+$",
+      "examples": [
+        "1.0"
+      ]
+    },
+    "messageId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique per message. Receivers use it to drop QoS 1 duplicates."
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the sender created the message: ISO 8601, UTC, with `Z`. Essentials sends milliseconds (`2026-12-02T15:04:05.678Z`), formatted with the invariant culture."
+    },
+    "correlationId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "On a command result or a response: the `messageId` of the command or request it answers."
+    },
+    "data": {
+      "type": "object",
+      "description": "The payload. Its schema is chosen by `type` and `schemaVersion`."
+    }
+  }
+}
