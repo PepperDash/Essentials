@@ -33,6 +33,11 @@ public class IotPushConfig
     public const int DefaultPort = 443;
 
     /// <summary>
+    /// The other Greengrass broker port <see cref="CorePort"/> may be.
+    /// </summary>
+    public const int MqttTlsPort = 8883;
+
+    /// <summary>
     /// The processor's AWS IoT thing name, <c>{env}-ggv2-{companyId}-{deviceId}</c>. Always the MQTT client ID too:
     /// the device's IoT policy allows a connection only with the thing name as client ID.
     /// </summary>
@@ -59,7 +64,8 @@ public class IotPushConfig
     public string CoreHost { get; set; }
 
     /// <summary>
-    /// core: the core broker's port. Default 443.
+    /// core: the core broker's port, 443 (default) or 8883, the two ports a Greengrass broker listens on. Anything
+    /// else is a config error.
     /// </summary>
     [JsonProperty("corePort")]
     public int CorePort { get; set; } = DefaultPort;
@@ -104,8 +110,8 @@ public class IotPushConfig
         {
             if (!IsHostOnly(CoreHost))
                 problems.Add("mode core needs coreHost: the core broker's host only, no scheme, port or path");
-            if (CorePort < 1 || CorePort > 65535)
-                problems.Add($"corePort {CorePort} is not a TCP port");
+            if (CorePort != DefaultPort && CorePort != MqttTlsPort)
+                problems.Add($"corePort {CorePort} is not {DefaultPort} or {MqttTlsPort}");
             if (string.IsNullOrWhiteSpace(CoreCaFile))
                 problems.Add("mode core needs coreCaFile: the PEM file of the CA that signed the core broker's certificate");
         }

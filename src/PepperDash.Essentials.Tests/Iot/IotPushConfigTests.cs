@@ -104,11 +104,30 @@ public class IotPushConfigTests
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(65536)]
-    public void Core_port_must_be_a_tcp_port(int port)
+    [InlineData(443)]
+    [InlineData(8883)]
+    public void Core_port_may_be_443_or_8883(int port)
     {
-        ViaCore("core-ca.pem", port).Validate().Should().ContainSingle(p => p.StartsWith($"corePort {port}"));
+        ViaCore("core-ca.pem", port).Validate().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1883)]
+    [InlineData(8443)]
+    [InlineData(65536)]
+    public void Any_other_core_port_is_a_config_error(int port)
+    {
+        ViaCore("core-ca.pem", port).Validate().Should().ContainSingle(p => p == $"corePort {port} is not 443 or 8883");
+    }
+
+    [Fact]
+    public void Core_port_is_not_checked_in_direct_mode()
+    {
+        var config = Direct();
+        config.CorePort = 1234;
+
+        config.Validate().Should().BeEmpty();
     }
 
     [Fact]
