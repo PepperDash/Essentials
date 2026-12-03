@@ -95,7 +95,7 @@ internal sealed class RatingFeature : IotEventFeature
             Rating = (int)feedback.Rating,
             Context = feedback.Context,
             User = feedback.User == null ? null : new FeedbackUser { Name = feedback.User },
-            ReceivedAt = feedback.ReceivedAt.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
+            ReceivedAt = IotTime.ToSeconds(feedback.ReceivedAt),
         };
     }
 

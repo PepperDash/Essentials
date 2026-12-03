@@ -365,7 +365,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
             ["type"] = $"{feature.FeatureKey}.{eventName}",
             ["schemaVersion"] = schemaVersion,
             ["messageId"] = Guid.NewGuid().ToString(),
-            ["timestamp"] = _utcNow().ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'"),
+            ["timestamp"] = IotTime.ToMilliseconds(_utcNow()),
         };
         if (correlationId != null) envelope["correlationId"] = correlationId;
         envelope["data"] = data;

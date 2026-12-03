@@ -133,7 +133,7 @@ internal sealed class CommStatusFeature : IotStateFeature<CommStatusEntry>
             if (status != _status)
             {
                 _status = status;
-                _since = _utcNow().ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+                _since = IotTime.ToSeconds(_utcNow());
             }
 
             return new CommStatusEntry
