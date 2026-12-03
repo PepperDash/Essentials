@@ -179,7 +179,8 @@ public class IotStateFeatureTests
 
         sink.Connect();
 
-        sink.Sent.Should().BeEmpty();
+        sink.ShadowUpdates.Should().BeEmpty();
+        sink.Gets.Should().ContainSingle("the get at connect is still sent");
     }
 
     [Fact]

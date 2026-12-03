@@ -35,6 +35,11 @@ internal sealed class IotShadowWriter : IDisposable
     private readonly Dictionary<(string SectionKey, string EntryKey), JObject> _pending =
         new Dictionary<(string, string), JObject>();
 
+    /// <summary>
+    /// <c>desired</c> as last seen from the cloud (the <c>get</c> reply, then each accepted update), for the size check.
+    /// </summary>
+    private JObject _desired = new JObject();
+
     private bool _flushScheduled;
 
     public IotShadowWriter(IKeyed logOwner, IIotSink sink, IotShadow shadow, TimeSpan coalesceWindow)
@@ -99,6 +104,23 @@ internal sealed class IotShadowWriter : IDisposable
     }
 
     /// <summary>
+    /// Replaces the known <c>desired</c> with the whole section from a <c>get</c> reply (null when there is none).
+    /// </summary>
+    public void SetDesired(JObject desired)
+    {
+        lock (_lock) _desired = desired == null ? new JObject() : (JObject)desired.DeepClone();
+    }
+
+    /// <summary>
+    /// Applies an accepted update's <c>desired</c> to the known <c>desired</c>.
+    /// </summary>
+    public void MergeDesired(JObject update)
+    {
+        if (update == null) return;
+        lock (_lock) IotJson.Merge(_desired, update);
+    }
+
+    /// <summary>
     /// Sends what is pending. Runs at the end of the coalesce window; internal so tests can run it directly.
     /// </summary>
     internal void Flush()
@@ -144,12 +166,13 @@ internal sealed class IotShadowWriter : IDisposable
         var payload = IotJson.Compact(new JObject { ["state"] = new JObject { ["reported"] = reported } });
         var payloadBytes = IotLimits.Utf8Bytes(payload);
 
-        // What the shadow would hold after this update, as far as this program knows. Portal's desired section
-        // also counts toward the limit and is not known here.
+        // What the shadow would hold after this update, as far as this program knows: what it has reported, plus
+        // desired as last seen from the cloud. Metadata does not count toward the limit.
         var projected = (JObject)_sent.DeepClone();
         IotJson.Merge(projected, reported);
-        var documentBytes = IotLimits.Utf8Bytes(
-            IotJson.Compact(new JObject { ["state"] = new JObject { ["reported"] = projected } }));
+        var state = new JObject { ["reported"] = projected };
+        if (_desired.HasValues) state["desired"] = _desired;
+        var documentBytes = IotLimits.Utf8Bytes(IotJson.Compact(new JObject { ["state"] = state }));
 
         var largest = Math.Max(payloadBytes, documentBytes);
         if (largest > IotLimits.MaxShadowDocumentBytes)

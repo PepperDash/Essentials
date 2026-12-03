@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using PepperDash.Core;
 using PepperDash.Core.Logging;
@@ -13,8 +15,9 @@ namespace PepperDash.Essentials.Iot;
 /// <summary>
 /// Creates the IoT features each device opted in to, from <see cref="IotFeatureFactoryRegistry"/>, and carries
 /// their data to the sink: state through one <see cref="IotShadowWriter"/> per shadow in use, events in the spec
-/// envelope. Every topic passes <see cref="IotTopicGuard"/>. Features
-/// reach it only through <see cref="IIotFeatureHost"/>; nothing outside this assembly can publish.
+/// envelope. For each shadow in use it subscribes to the shadow's replies and deltas, sends an empty <c>get</c> at
+/// every connect, and hands each desired feature only its own entry. Every topic passes <see cref="IotTopicGuard"/>.
+/// Features reach it only through <see cref="IIotFeatureHost"/>; nothing outside this assembly can publish.
 /// </summary>
 /// <remarks>
 /// The <c>iotpush</c> device (<see cref="IotPushDevice"/>) owns one of these and is its sink.
@@ -45,6 +48,16 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     private readonly Dictionary<(string Shadow, string Section), string> _sectionOwners =
         new Dictionary<(string, string), string>();
 
+    /// <summary>
+    /// The inbound topics of each shadow in use, to tell what a message is.
+    /// </summary>
+    private readonly Dictionary<string, (IotShadow Shadow, IotShadowTopic Which)> _inboundTopics =
+        new Dictionary<string, (IotShadow, IotShadowTopic)>(StringComparer.Ordinal);
+
+    private readonly Action<Action> _dispatchInbound;
+    private readonly object _inboundLock = new object();
+    private Task _inboundTail = Task.CompletedTask;
+
     /// <inheritdoc />
     public string Key { get; }
 
@@ -62,13 +75,16 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     /// <param name="getDeviceConfig">Finds a device's config by key. Defaults to the loaded Essentials config.</param>
     /// <param name="coalesceWindow">Defaults to <see cref="DefaultCoalesceWindow"/>.</param>
     /// <param name="utcNow">Clock for event timestamps. Defaults to <see cref="DateTime.UtcNow"/>.</param>
+    /// <param name="dispatchInbound">Runs the handling of each inbound message. Defaults to one at a time, in order,
+    /// off the connection's receive thread. Tests pass one that runs it at once.</param>
     public IotFeatureController(
         string key,
         IIotSink sink,
         IEnumerable<IotFeatureFactoryEntry> entries = null,
         Func<string, DeviceConfig> getDeviceConfig = null,
         TimeSpan? coalesceWindow = null,
-        Func<DateTime> utcNow = null)
+        Func<DateTime> utcNow = null,
+        Action<Action> dispatchInbound = null)
     {
         Key = key;
         if (sink == null) throw new ArgumentNullException(nameof(sink));
@@ -77,12 +93,14 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         _getDeviceConfig = getDeviceConfig ?? FindLoadedDeviceConfig;
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
         _coalesceWindow = coalesceWindow ?? DefaultCoalesceWindow;
+        _dispatchInbound = dispatchInbound ?? InOrder;
 
         var duplicate = _entries.GroupBy(e => e.FeatureKey).FirstOrDefault(g => g.Count() > 1);
         if (duplicate != null)
             throw new ArgumentException($"IoT feature key '{duplicate.Key}' is registered more than once", nameof(entries));
 
-        _sink.Connected += (s, e) => ReportAllState();
+        _sink.Connected += (s, e) => OnConnected();
+        _sink.MessageReceived += (s, message) => _dispatchInbound(() => HandleInbound(message));
     }
 
     /// <inheritdoc />
@@ -124,6 +142,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     private void AddFeature(IotFeatureFactoryEntry entry, EssentialsDevice device)
     {
         IotFeature feature;
+        IotShadow newShadow = null;
         lock (_lock)
         {
             if (_features.Any(f => f.Device == device && f.FeatureKey == entry.FeatureKey)) return;
@@ -166,7 +185,10 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
                 _sectionOwners[section] = state.FeatureKey;
 
                 if (!_writers.ContainsKey(state.Shadow))
+                {
                     _writers[state.Shadow] = new IotShadowWriter(this, _sink, state.Shadow, _coalesceWindow);
+                    newShadow = state.Shadow;
+                }
             }
 
             _features.Add(feature);
@@ -185,11 +207,66 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
 
         this.LogInformation("IoT feature {feature} added for {device}", entry.FeatureKey, device.Key);
 
+        // The first feature on a shadow: subscribe to its replies and deltas, now and at every connect.
+        if (newShadow != null) UseShadow(newShadow);
+
         // Added after the connection came up: send its state now rather than at the next connect.
         if (feature is IotStateFeature added && _sink.IsConnected)
         {
             var current = SafeBuild(added);
             if (current != null) WriterFor(added).Report(added.SectionKey, added.Device.Key, current);
+        }
+    }
+
+    /// <summary>
+    /// Subscribes to a shadow's inbound topics. When already connected, also asks for its document now.
+    /// </summary>
+    private void UseShadow(IotShadow shadow)
+    {
+        foreach (var which in IotTopics.Inbound)
+        {
+            string topic;
+            try
+            {
+                topic = IotTopics.Shadow(_sink.ThingName, shadow, which);
+            }
+            catch (ArgumentException ex)
+            {
+                this.LogError("IoT cannot subscribe to {shadow}: {problem}", shadow.Name, ex.Message);
+                return;
+            }
+
+            lock (_lock) _inboundTopics[topic] = (shadow, which);
+            _sink.Subscribe(topic);
+        }
+
+        if (_sink.IsConnected) SendGet(shadow);
+    }
+
+    private IReadOnlyList<IotShadow> ShadowsInUse()
+    {
+        lock (_lock) return _writers.Keys.ToList();
+    }
+
+    /// <summary>
+    /// At every connect: each state entry in full, then an empty <c>get</c> per shadow in use, so desired features
+    /// receive what Portal set while the processor was away.
+    /// </summary>
+    private void OnConnected()
+    {
+        ReportAllState();
+        foreach (var shadow in ShadowsInUse()) SendGet(shadow);
+    }
+
+    private void SendGet(IotShadow shadow)
+    {
+        try
+        {
+            _sink.Publish(IotTopics.Shadow(_sink.ThingName, shadow, IotShadowTopic.Get), "", IotLimits.Qos);
+        }
+        catch (Exception ex)
+        {
+            this.LogError("IoT {shadow} get not sent: {problem}", shadow.Name, ex.Message);
         }
     }
 
@@ -214,6 +291,11 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     private IotShadowWriter WriterFor(IotStateFeature feature)
     {
         lock (_lock) return _writers[feature.Shadow];
+    }
+
+    private IotShadowWriter WriterFor(IotShadow shadow)
+    {
+        lock (_lock) return _writers.TryGetValue(shadow, out var writer) ? writer : null;
     }
 
     private JObject SafeBuild(IotStateFeature feature)
@@ -285,6 +367,181 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         {
             this.LogError(ex, "IoT event {feature}.{event} failed to publish", feature.FeatureKey, eventName);
         }
+    }
+
+    /// <summary>
+    /// Runs inbound handling one message at a time, in arrival order, off the connection's receive thread.
+    /// </summary>
+    private void InOrder(Action handle)
+    {
+        lock (_inboundLock)
+        {
+            _inboundTail = _inboundTail.ContinueWith(_ => handle(), CancellationToken.None,
+                TaskContinuationOptions.None, TaskScheduler.Default);
+        }
+    }
+
+    /// <summary>
+    /// Handles one message on a shadow's inbound topic.
+    /// </summary>
+    internal void HandleInbound(IotInboundMessage message)
+    {
+        try
+        {
+            (IotShadow Shadow, IotShadowTopic Which) target;
+            lock (_lock)
+            {
+                if (!_inboundTopics.TryGetValue(message.Topic ?? "", out target))
+                {
+                    this.LogDebug("IoT message on {topic} ignored: not a topic of a shadow in use", message.Topic);
+                    return;
+                }
+            }
+
+            var shadow = target.Shadow;
+            var document = IotJson.ParseInbound(message.Payload, out var problem);
+            if (document == null)
+            {
+                this.LogWarning("IoT {shadow} {which} ignored: {problem}", shadow.Name, target.Which, problem);
+                return;
+            }
+
+            switch (target.Which)
+            {
+                case IotShadowTopic.UpdateDelta:
+                    ApplyDesired(shadow, document["state"] as JObject, "delta");
+                    break;
+
+                case IotShadowTopic.GetAccepted:
+                    var desired = document["state"]?["desired"] as JObject;
+                    WriterFor(shadow)?.SetDesired(desired);
+                    ApplyDesired(shadow, desired, "desired");
+                    break;
+
+                case IotShadowTopic.GetRejected:
+                    if (document.Value<int?>("code") == 404)
+                        this.LogInformation("IoT {shadow} has no document in the cloud yet", shadow.Name);
+                    else
+                        this.LogWarning("IoT {shadow} get rejected: {code} {message}",
+                            shadow.Name, document["code"], document["message"]);
+                    break;
+
+                case IotShadowTopic.UpdateAccepted:
+                    WriterFor(shadow)?.MergeDesired(document["state"]?["desired"] as JObject);
+                    break;
+
+                case IotShadowTopic.UpdateRejected:
+                    this.LogError("IoT {shadow} update rejected by AWS: {code} {message}",
+                        shadow.Name, document["code"], document["message"]);
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            this.LogError(ex, "IoT message on {topic} could not be handled", message?.Topic);
+        }
+    }
+
+    /// <summary>
+    /// Hands each desired feature on <paramref name="shadow"/> its own entry of <paramref name="sections"/>
+    /// (<c>{section}.{deviceKey}</c>), then reports what it applied. Anything no desired feature owns is logged and
+    /// ignored.
+    /// </summary>
+    private void ApplyDesired(IotShadow shadow, JObject sections, string source)
+    {
+        if (sections == null) return;
+
+        var features = Features.OfType<IotStateFeature>().Where(f => f.Shadow == shadow).ToList();
+
+        foreach (var section in sections.Properties())
+        {
+            if (section.Name == "schemaVersion") continue;
+
+            var owners = features.Where(f => f.SectionKey == section.Name).ToList();
+            if (owners.Count == 0)
+            {
+                this.LogWarning("IoT {source} section {section} of {shadow} ignored: no feature uses it",
+                    source, section.Name, shadow.Name);
+                continue;
+            }
+
+            if (!(owners[0] is IIotDesiredTarget))
+            {
+                this.LogWarning("IoT {source} section {section} of {shadow} ignored: feature {feature} only reports",
+                    source, section.Name, shadow.Name, owners[0].FeatureKey);
+                continue;
+            }
+
+            if (!(section.Value is JObject entries))
+            {
+                this.LogWarning("IoT {source} section {section} of {shadow} ignored: not an object keyed by device",
+                    source, section.Name, shadow.Name);
+                continue;
+            }
+
+            foreach (var entry in entries.Properties())
+            {
+                var feature = owners.FirstOrDefault(f => f.Device.Key == entry.Name);
+                if (feature == null)
+                {
+                    this.LogWarning("IoT {source} {section}.{device} of {shadow} ignored: no such device uses the feature",
+                        source, section.Name, entry.Name, shadow.Name);
+                    continue;
+                }
+
+                ApplyEntry(feature, (IIotDesiredTarget)feature, entry.Value, source);
+            }
+        }
+    }
+
+    private void ApplyEntry(IotStateFeature feature, IIotDesiredTarget target, JToken value, string source)
+    {
+        if (!(value is JObject entry))
+        {
+            this.LogWarning("IoT {source} for {key} ignored: not an object", source, feature.Key);
+            return;
+        }
+
+        var bytes = IotLimits.Utf8Bytes(IotJson.Compact(entry));
+        if (bytes > IotLimits.MaxShadowDocumentBytes)
+        {
+            this.LogWarning("IoT {source} for {key} ignored: {bytes} bytes, over the {limit}-byte shadow limit",
+                source, feature.Key, bytes, IotLimits.MaxShadowDocumentBytes);
+            return;
+        }
+
+        string problem;
+        try
+        {
+            problem = target.ApplyDesired(entry);
+        }
+        catch (Exception ex)
+        {
+            this.LogError(ex, "IoT feature {key} failed to apply its {source}", feature.Key, source);
+            return;
+        }
+
+        if (problem != null)
+        {
+            this.LogError("IoT {source} for {key} rejected: {problem}", source, feature.Key, problem);
+            return;
+        }
+
+        this.LogInformation("IoT {source} applied for {key}", source, feature.Key);
+
+        // Report what the device now holds, so the delta clears.
+        var current = SafeBuild(feature);
+        if (current != null) WriterFor(feature).Report(feature.SectionKey, feature.Device.Key, current);
+    }
+
+    /// <summary>
+    /// Waits until every inbound message received so far has been handled. For tests.
+    /// </summary>
+    internal void WaitForInbound(TimeSpan timeout)
+    {
+        Task tail;
+        lock (_inboundLock) tail = _inboundTail;
+        tail.Wait(timeout);
     }
 
     /// <summary>

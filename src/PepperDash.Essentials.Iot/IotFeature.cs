@@ -20,7 +20,8 @@ internal interface IIotFeatureHost
 
 /// <summary>
 /// One IoT feature for one device: watches the device through an interface it implements and reports what it
-/// sees. A feature is either state (<see cref="IotStateFeature{TState}"/>) or an event
+/// sees. A feature is state (<see cref="IotStateFeature{TState}"/>, processor to cloud through <c>reported</c>),
+/// desired (<see cref="IotDesiredFeature{TDesired}"/>, cloud to processor through <c>desired</c>) or an event
 /// (<see cref="IotEventFeature"/>). Features are added in Essentials only, one class per interface, registered in
 /// <see cref="IotFeatureFactoryRegistry"/>. A state feature names its shadow from the fixed list in
 /// <see cref="IotShadow"/>; the framework builds every topic.
@@ -159,6 +160,66 @@ internal abstract class IotStateFeature<TState> : IotStateFeature where TState :
     }
 
     internal override JObject BuildCurrentEntry() => Prepare(GetCurrentState(), Validate, "state");
+}
+
+/// <summary>
+/// The untyped side of a desired feature, for the framework.
+/// </summary>
+internal interface IIotDesiredTarget
+{
+    /// <summary>
+    /// Reads the device's entry from its section of <c>desired</c> (or of a delta) as typed data, validates it, and
+    /// applies it. Null when applied; otherwise why it was not.
+    /// </summary>
+    string ApplyDesired(JObject entry);
+}
+
+/// <summary>
+/// A desired feature: Portal writes the device's entry under <c>desired.{section}.{deviceKey}</c> of the feature's
+/// shadow; the framework hands the feature only that entry, as validated <typeparamref name="TDesired"/>, and the
+/// feature applies it in <see cref="Apply"/>. The framework then reports <see cref="IotStateFeature{TState}.GetCurrentState"/>
+/// under <c>reported</c>, so the delta clears. Like a state feature, it reports its state in full at every connect
+/// and should call <see cref="IotStateFeature{TState}.ReportState"/> when the device changes on its own.
+/// </summary>
+/// <remarks>
+/// Entries arrive from the <c>get</c> reply at every connect (the whole desired entry) and from each
+/// <c>update/delta</c> (only the fields that differ from <c>reported</c>). A field Portal did not set is null in
+/// <typeparamref name="TDesired"/>: leave that part of the device as it is. Unknown fields are ignored (spec: minor
+/// versions are additive). <see cref="Apply"/> runs on the framework's inbound thread, one entry at a time.
+/// </remarks>
+/// <typeparam name="TDesired">The entry's shape, the same for <c>desired</c> and <c>reported</c>.</typeparam>
+internal abstract class IotDesiredFeature<TDesired> : IotStateFeature<TDesired>, IIotDesiredTarget where TDesired : class
+{
+    protected IotDesiredFeature(string featureKey, IotShadow shadow, string sectionKey, EssentialsDevice device)
+        : base(featureKey, shadow, sectionKey, device)
+    {
+    }
+
+    /// <summary>
+    /// Applies what Portal asked for. Only called with data that passed <see cref="IotStateFeature{TState}.Validate"/>.
+    /// </summary>
+    protected abstract void Apply(TDesired desired);
+
+    string IIotDesiredTarget.ApplyDesired(JObject entry)
+    {
+        TDesired desired;
+        try
+        {
+            desired = IotJson.FromObject<TDesired>(entry);
+        }
+        catch (Newtonsoft.Json.JsonException ex)
+        {
+            return $"does not match {typeof(TDesired).Name}: {ex.Message}";
+        }
+
+        if (desired == null) return "no data";
+
+        var errors = (Validate(desired) ?? Enumerable.Empty<string>()).Where(e => !string.IsNullOrEmpty(e)).ToList();
+        if (errors.Count > 0) return string.Join("; ", errors);
+
+        Apply(desired);
+        return null;
+    }
 }
 
 /// <summary>

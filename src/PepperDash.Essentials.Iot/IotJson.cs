@@ -1,10 +1,11 @@
+using System.IO;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// JSON handling shared by the framework: typed data to JSON, and the shadow merge rules (objects merge, a
+/// JSON handling shared by the framework: typed data to and from JSON, inbound parsing, and the shadow merge rules (objects merge, a
 /// <c>null</c> deletes a key, anything else replaces).
 /// </summary>
 internal static class IotJson
@@ -83,6 +84,56 @@ internal static class IotJson
             {
                 target[field.Name] = field.Value.DeepClone();
             }
+        }
+    }
+
+    /// <summary>
+    /// Reads typed data from JSON that arrived from the cloud. Unknown fields are ignored; a value of the wrong type
+    /// throws <see cref="JsonException"/>.
+    /// </summary>
+    public static T FromObject<T>(JObject json) where T : class => json?.ToObject<T>(Serializer);
+
+    /// <summary>
+    /// Parses an inbound payload as one JSON object, no deeper than <see cref="IotLimits.MaxInboundJsonDepth"/>. Null,
+    /// with the reason, when it is not one. Strings are kept as strings (no date parsing).
+    /// </summary>
+    public static JObject ParseInbound(string payload, out string problem)
+    {
+        problem = null;
+        if (string.IsNullOrWhiteSpace(payload))
+        {
+            problem = "empty payload";
+            return null;
+        }
+
+        try
+        {
+            using (var reader = new JsonTextReader(new StringReader(payload))
+            {
+                MaxDepth = IotLimits.MaxInboundJsonDepth,
+                DateParseHandling = DateParseHandling.None,
+            })
+            {
+                var token = JToken.ReadFrom(reader);
+                if (!(token is JObject json))
+                {
+                    problem = $"payload is a JSON {token.Type}, not an object";
+                    return null;
+                }
+
+                if (reader.Read())
+                {
+                    problem = "payload has content after the JSON object";
+                    return null;
+                }
+
+                return json;
+            }
+        }
+        catch (JsonException ex)
+        {
+            problem = $"payload is not valid JSON or is nested deeper than {IotLimits.MaxInboundJsonDepth}: {ex.Message}";
+            return null;
         }
     }
 

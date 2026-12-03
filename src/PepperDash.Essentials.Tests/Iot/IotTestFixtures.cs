@@ -170,8 +170,76 @@ internal sealed class ButtonEventFeature : IotEventFeature
     public void Publish(PressedData data, string? correlationId = null) => PublishEvent(PressedEvent, data, correlationId);
 }
 
+/// <summary>A device interface a test desired feature controls.</summary>
+internal interface ITestLevel
+{
+    int Level { get; }
+    string? Mode { get; }
+    void SetLevel(int level, string? mode);
+}
+
+internal sealed class LevelDevice : EssentialsDevice, ITestLevel
+{
+    public LevelDevice(string key) : base(key, key) { }
+
+    public int Level { get; private set; } = 10;
+    public string? Mode { get; private set; } = "auto";
+    public int Applied { get; private set; }
+
+    public void SetLevel(int level, string? mode)
+    {
+        Level = level;
+        Mode = mode;
+        Applied++;
+    }
+}
+
+internal sealed class LevelEntry
+{
+    [Newtonsoft.Json.JsonProperty("level")]
+    public int? Level { get; set; }
+
+    [Newtonsoft.Json.JsonProperty("mode")]
+    public string? Mode { get; set; }
+}
+
+/// <summary>
+/// Test desired feature: Portal sets <c>levels.{deviceKey}</c>; levels outside 0-100 are invalid. Fields Portal did
+/// not set stay as they are.
+/// </summary>
+internal sealed class LevelDesiredFeature : IotDesiredFeature<LevelEntry>
+{
+    public const string FeatureName = "level";
+    private readonly ITestLevel _device;
+
+    public List<LevelEntry> Received { get; } = new();
+
+    public LevelDesiredFeature(EssentialsDevice device) : base(FeatureName, IotShadow.EssentialsPush, "levels", device)
+    {
+        _device = (ITestLevel)device;
+    }
+
+    protected override void Start() { }
+
+    protected override LevelEntry GetCurrentState() => new() { Level = _device.Level, Mode = _device.Mode };
+
+    protected override IEnumerable<string> Validate(LevelEntry entry)
+    {
+        if (entry.Level is < 0 or > 100) yield return "level must be 0 to 100";
+    }
+
+    protected override void Apply(LevelEntry desired)
+    {
+        Received.Add(desired);
+        _device.SetLevel(desired.Level ?? _device.Level, desired.Mode ?? _device.Mode);
+    }
+}
+
 internal static class IotTest
 {
+    public static readonly IotFeatureFactoryEntry LevelEntry =
+        new(typeof(ITestLevel), LevelDesiredFeature.FeatureName, d => new LevelDesiredFeature(d));
+
     public static readonly IotFeatureFactoryEntry ReadingEntry =
         new(typeof(ITestReading), ReadingStateFeature.FeatureName, d => new ReadingStateFeature(d));
 
@@ -204,6 +272,7 @@ internal static class IotTest
             entries ?? new[] { ReadingEntry, ButtonEntry },
             key => byKey.TryGetValue(key, out var c) ? c : null!,
             coalesceWindow ?? TimeSpan.FromHours(1),
-            () => Now);
+            () => Now,
+            handle => handle());
     }
 }
