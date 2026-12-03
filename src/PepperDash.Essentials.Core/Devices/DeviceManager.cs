@@ -148,7 +148,7 @@ namespace PepperDash.Essentials.Core
 
             if (allInitialized)
             {
-                Debug.LogMessage(LogEventLevel.Information, "****All Devices Initalized****");
+                Debug.LogMessage(LogEventLevel.Information, "****All Devices Initialized****");
 
                 OnAllDevicesInitialized();
             }
