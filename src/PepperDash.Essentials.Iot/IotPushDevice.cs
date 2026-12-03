@@ -12,8 +12,8 @@ namespace PepperDash.Essentials.Iot;
 /// <summary>
 /// The <c>iotpush</c> device: the program's one connection to AWS IoT, as the processor's thing, straight to AWS IoT
 /// Core (<c>direct</c>) or through the site Greengrass core (<c>core</c>). MQTT 3.1.1, TLS 1.2 with the device
-/// certificate, client ID = thing name, QoS 1, reconnects with backoff. Devices opted in through
-/// <c>properties.iot</c> are reported through the features they qualify for; nothing else can publish.
+/// certificate, client ID = thing name, QoS 1, reconnects with backoff. Devices are reported through the features the
+/// processor switches on that they qualify for; nothing else can publish.
 /// </summary>
 /// <remarks>
 /// With <c>enabled</c> false the device does nothing: no secret is read, nothing connects and no feature is created
@@ -23,7 +23,7 @@ namespace PepperDash.Essentials.Iot;
 /// (<see cref="IotCredentials"/>), at program start and by the <c>iotreload</c> console command. When the certificate
 /// or key is missing nothing connects.
 /// </remarks>
-[Description("Connects Essentials to AWS IoT, directly or through a site Greengrass core, and reports opted-in devices")]
+[Description("Connects Essentials to AWS IoT, directly or through a site Greengrass core, and reports devices through the features switched on")]
 [ConfigSnippet(@"{
     ""key"": ""iot"",
     ""name"": ""AWS IoT"",
@@ -64,7 +64,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     public BoolFeedback IsConnectedFeedback { get; }
 
     /// <summary>
-    /// Raised each time the connection comes up. Every opted-in state is sent in full at this point.
+    /// Raised each time the connection comes up. Every state entry is sent in full at this point.
     /// </summary>
     public event EventHandler Connected;
 
@@ -97,6 +97,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
         _readSecret = readSecret ?? throw new ArgumentNullException(nameof(readSecret));
         config ??= new IotPushConfig();
         _enabled = config.Enabled;
+        Enabled = _enabled;
         _config = config;
         _connection = new IotMqttConnection(this, config, fileFolder, createClient, delay);
         IsConnectedFeedback = new BoolFeedback("isConnected", () => _connection.IsConnected);
@@ -136,11 +137,6 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
 
     /// <inheritdoc />
     public void AddFeaturesForDevice(EssentialsDevice device) => _features?.AddFeaturesForDevice(device);
-
-    /// <summary>
-    /// Whether IoT is on for this processor (the device's <c>enabled</c>).
-    /// </summary>
-    public bool Enabled => _enabled;
 
     /// <summary>
     /// For tests: the feature controller, null when IoT is off.
