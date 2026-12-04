@@ -267,14 +267,16 @@ internal static class IotTest
 
     /// <summary>
     /// A controller over a fake sink. <paramref name="features"/> is the processor's features list; by default every
-    /// feature in <paramref name="entries"/> is switched on.
+    /// feature in <paramref name="entries"/> is switched on. <paramref name="config"/> is the iotpush config handed to
+    /// the feature factories.
     /// </summary>
     public static IotFeatureController Controller(
         FakeSink sink,
         IEnumerable<DeviceConfig> configs,
         IEnumerable<IotFeatureFactoryEntry>? entries = null,
         TimeSpan? coalesceWindow = null,
-        IEnumerable<string>? features = null)
+        IEnumerable<string>? features = null,
+        IotPushConfig? config = null)
     {
         var byKey = configs.ToDictionary(c => c.Key, StringComparer.OrdinalIgnoreCase);
         var registry = (entries ?? new[] { ReadingEntry, ButtonEntry }).ToList();
@@ -286,6 +288,7 @@ internal static class IotTest
             key => byKey.TryGetValue(key, out var c) ? c : null!,
             coalesceWindow ?? TimeSpan.FromHours(1),
             () => Now,
-            handle => handle());
+            handle => handle(),
+            config);
     }
 }

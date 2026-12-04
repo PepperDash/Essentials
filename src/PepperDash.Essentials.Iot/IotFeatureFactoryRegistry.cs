@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using PepperDash.Core;
 using PepperDash.Essentials.Core;
 using PepperDash.Essentials.Core.DeviceTypeInterfaces;
 
@@ -28,9 +29,16 @@ internal sealed class IotFeatureFactoryEntry
     public Func<EssentialsDevice, bool> Predicate { get; }
 
     /// <summary>
-    /// Factory that creates the feature for a device.
+    /// Factory that creates the feature for a device, given the <c>iotpush</c> device's config (never null). Returning
+    /// null means the device is not reported by this feature.
     /// </summary>
-    public Func<EssentialsDevice, IotFeature> Factory { get; }
+    public Func<EssentialsDevice, IotPushConfig, IotFeature> Factory { get; }
+
+    /// <summary>
+    /// Optional check run once, after every device has had its features added (<see cref="IotFeatureController.AllDevicesAdded"/>):
+    /// for a feature limited to devices the config lists, to log the listed ones that are not reported.
+    /// </summary>
+    public Action<IotFeatureReview> AfterAllDevices { get; }
 
     /// <summary>
     /// For a state or desired feature: the shadow it writes, the same as the feature's own
@@ -59,12 +67,33 @@ internal sealed class IotFeatureFactoryEntry
         Func<EssentialsDevice, bool> predicate = null,
         IotShadow shadow = null,
         string sectionKey = null)
+        : this(interfaceType, featureKey, Wrap(factory), predicate, shadow, sectionKey)
+    {
+    }
+
+    /// <param name="interfaceType">The interface a device must implement.</param>
+    /// <param name="featureKey">The feature's key.</param>
+    /// <param name="factory">Creates the feature for a device from the <c>iotpush</c> config; null to leave it out.</param>
+    /// <param name="predicate">Optional additional condition.</param>
+    /// <param name="shadow">State and desired features: the shadow the feature writes. Give it with
+    /// <paramref name="sectionKey"/>, or neither.</param>
+    /// <param name="sectionKey">State and desired features: the feature's section of <paramref name="shadow"/>.</param>
+    /// <param name="afterAllDevices">Optional check run once after every device has had its features added.</param>
+    public IotFeatureFactoryEntry(
+        Type interfaceType,
+        string featureKey,
+        Func<EssentialsDevice, IotPushConfig, IotFeature> factory,
+        Func<EssentialsDevice, bool> predicate = null,
+        IotShadow shadow = null,
+        string sectionKey = null,
+        Action<IotFeatureReview> afterAllDevices = null)
     {
         IotLimits.RequireName(featureKey, nameof(featureKey));
         InterfaceType = interfaceType ?? throw new ArgumentNullException(nameof(interfaceType));
         FeatureKey = featureKey;
         Factory = factory ?? throw new ArgumentNullException(nameof(factory));
         Predicate = predicate;
+        AfterAllDevices = afterAllDevices;
 
         if ((shadow == null) != (sectionKey == null))
             throw new ArgumentException($"IoT feature '{featureKey}': give both shadow and sectionKey, or neither");
@@ -77,6 +106,12 @@ internal sealed class IotFeatureFactoryEntry
 
         Shadow = shadow;
         SectionKey = sectionKey;
+    }
+
+    private static Func<EssentialsDevice, IotPushConfig, IotFeature> Wrap(Func<EssentialsDevice, IotFeature> factory)
+    {
+        if (factory == null) throw new ArgumentNullException(nameof(factory));
+        return (device, config) => factory(device);
     }
 
     /// <summary>
@@ -104,10 +139,11 @@ internal static class IotFeatureFactoryRegistry
             new IotFeatureFactoryEntry(
                 typeof(ICommunicationMonitor),
                 CommStatusFeature.FeatureName,
-                d => new CommStatusFeature(d, IotDeviceConfig.FindLoaded(d.Key)?.Type),
+                (d, config) => CommStatusFeature.Create(d, config, IotDeviceConfig.FindLoaded(d.Key)?.Type),
                 predicate: CommStatusFeature.Qualifies,
                 shadow: CommStatusFeature.FeatureShadow,
-                sectionKey: CommStatusFeature.Section
+                sectionKey: CommStatusFeature.Section,
+                afterAllDevices: CommStatusFeature.Review
             ),
 
             // ── Program settings (desired) ───────────────────────────────────────────
@@ -127,4 +163,36 @@ internal static class IotFeatureFactoryRegistry
                 d => new RatingFeature(d)
             ),
         };
+}
+
+/// <summary>
+/// What a registry entry's <see cref="IotFeatureFactoryEntry.AfterAllDevices"/> check gets: the <c>iotpush</c> config,
+/// where to log, and why a device the config names was not reported by the feature.
+/// </summary>
+internal sealed class IotFeatureReview
+{
+    private readonly Func<string, string> _whyNotReported;
+
+    /// <summary>
+    /// The <c>iotpush</c> device's config. Never null.
+    /// </summary>
+    public IotPushConfig Config { get; }
+
+    /// <summary>
+    /// Log as this (the iotpush device's feature controller).
+    /// </summary>
+    public IKeyed Log { get; }
+
+    public IotFeatureReview(IotPushConfig config, IKeyed log, Func<string, string> whyNotReported)
+    {
+        Config = config ?? throw new ArgumentNullException(nameof(config));
+        Log = log ?? throw new ArgumentNullException(nameof(log));
+        _whyNotReported = whyNotReported ?? throw new ArgumentNullException(nameof(whyNotReported));
+    }
+
+    /// <summary>
+    /// Null when the feature reports the device with this key (case ignored); otherwise why not, as a phrase for a log
+    /// line.
+    /// </summary>
+    public string WhyNotReported(string deviceKey) => _whyNotReported(deviceKey);
 }

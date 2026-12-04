@@ -262,7 +262,7 @@ public class RatingFeatureTests
         entry.Matches(new RatedRoom("a")).Should().BeTrue();
         entry.Matches(new PlainDevice("b")).Should().BeFalse();
 
-        entry.Factory(new RatedRoom("c")).Should().BeOfType<RatingFeature>();
+        entry.Factory(new RatedRoom("c"), new IotPushConfig()).Should().BeOfType<RatingFeature>();
         RatingFeature.FeedbackReceived.Name.Should().Be("feedback-received");
         RatingFeature.FeedbackReceived.SchemaVersion.Should().Be("1.0");
     }

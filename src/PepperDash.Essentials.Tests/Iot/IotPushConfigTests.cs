@@ -343,6 +343,30 @@ public class IotPushConfigTests
     }
 
     [Fact]
+    public void A_pem_value_in_the_comm_status_devices_is_a_config_error_naming_its_position()
+    {
+        var json = DirectJson();
+        json["commStatusDevices"] = new JArray("display-1", Pem);
+
+        var problems = Parse(json).Validate();
+
+        problems.Should().ContainSingle().Which.Should().StartWith("commStatusDevices[1] holds a certificate or key")
+            .And.NotContain(PemBody);
+    }
+
+    [Fact]
+    public void The_comm_status_devices_are_read_in_order()
+    {
+        var json = DirectJson();
+        json["commStatusDevices"] = new JArray("display-1", "codec-1");
+
+        var config = Parse(json);
+
+        config.CommStatusDevices.Should().Equal("display-1", "codec-1");
+        config.Validate().Should().BeEmpty();
+    }
+
+    [Fact]
     public void A_core_ca_file_path_is_still_allowed()
     {
         var config = Parse(JObject.Parse($@"{{

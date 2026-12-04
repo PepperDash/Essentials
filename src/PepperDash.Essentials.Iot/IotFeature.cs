@@ -106,10 +106,18 @@ internal abstract class IotStateFeature : IotFeature
 
     /// <summary>
     /// The feature's top-level key in <c>reported</c> (and, for a desired feature, <c>desired</c>) of its shadow.
-    /// Each device is an entry under it, keyed by device key (spec: collections are objects keyed by id). One
-    /// feature owns a section of a shadow.
+    /// Each device is an entry under it, keyed by <see cref="EntryKey"/> (spec: collections are objects keyed by id).
+    /// One feature owns a section of a shadow.
     /// </summary>
     public string SectionKey { get; }
+
+    /// <summary>
+    /// The device's entry key under <see cref="SectionKey"/>: <c>reported.{section}.{entryKey}</c>. The device key
+    /// unless the feature says otherwise; a feature that names a fixed slot (such as <c>d1</c>) overrides it, so every
+    /// processor writes the same paths. Null: the feature's entry is the whole section (<c>reported.{section}</c>), and
+    /// only one device can have the feature. Must not change once the feature is added.
+    /// </summary>
+    public virtual string EntryKey => Device.Key;
 
     protected IotStateFeature(string featureKey, IotShadow shadow, string sectionKey, EssentialsDevice device)
         : base(featureKey, device)
@@ -175,8 +183,9 @@ internal interface IIotDesiredTarget
 }
 
 /// <summary>
-/// A desired feature: Portal writes the device's entry under <c>desired.{section}.{deviceKey}</c> of the feature's
-/// shadow; the framework hands the feature only that entry, as validated <typeparamref name="TDesired"/>, and the
+/// A desired feature: Portal writes the device's entry under <c>desired.{section}.{entryKey}</c> (or, when
+/// <see cref="IotStateFeature.EntryKey"/> is null, <c>desired.{section}</c>) of the feature's shadow; the framework
+/// hands the feature only that entry, as validated <typeparamref name="TDesired"/>, and the
 /// feature applies it in <see cref="Apply"/>. The framework then reports <see cref="IotStateFeature{TState}.GetCurrentState"/>
 /// under <c>reported</c>, so the delta clears. Like a state feature, it reports its state in full at every connect
 /// and should call <see cref="IotStateFeature{TState}.ReportState"/> when the device changes on its own.

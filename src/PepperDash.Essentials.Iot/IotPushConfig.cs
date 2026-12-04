@@ -68,6 +68,17 @@ public class IotPushConfig
     public List<string> Features { get; set; } = new List<string>();
 
     /// <summary>
+    /// Feature <c>comm-status</c>: the device keys it reports, in order. The first is reported under
+    /// <c>devices.d1</c>, the second under <c>devices.d2</c>, up to <see cref="CommStatusFeature.MaxDevices"/>
+    /// (<c>d16</c>), so every processor writes the same paths. A device not listed is not reported. Keys are matched
+    /// with case ignored, as Essentials matches device keys. A key that names no device, or a device that does not
+    /// qualify, leaves its slot empty and is logged as a warning, as is a key past the sixteenth (ignored) or a key
+    /// listed twice (only its first slot is written).
+    /// </summary>
+    [JsonProperty("commStatusDevices")]
+    public List<string> CommStatusDevices { get; set; } = new List<string>();
+
+    /// <summary>
     /// The processor's AWS IoT thing name, <c>{env}-ggv2-{companyId}-{deviceId}</c>. Always the MQTT client ID too:
     /// the device's IoT policy allows a connection only with the thing name as client ID.
     /// </summary>
@@ -228,6 +239,12 @@ public class IotPushConfig
         {
             for (var i = 0; i < Features.Count; i++)
                 if (LooksLikePem(Features[i])) found.Add($"features[{i}]");
+        }
+
+        if (CommStatusDevices != null)
+        {
+            for (var i = 0; i < CommStatusDevices.Count; i++)
+                if (LooksLikePem(CommStatusDevices[i])) found.Add($"commStatusDevices[{i}]");
         }
 
         if (_otherProperties != null)

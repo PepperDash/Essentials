@@ -46,6 +46,14 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     /// </summary>
     private readonly IReadOnlyList<IotFeatureFactoryEntry> _switchedOff;
     private readonly Func<string, DeviceConfig> _getDeviceConfig;
+    private readonly IotPushConfig _config;
+
+    /// <summary>
+    /// Every device handed to <see cref="AddFeaturesForDevice"/>, by key (case ignored), and whether its config drops it
+    /// from IoT. For <see cref="AllDevicesAdded"/>.
+    /// </summary>
+    private readonly Dictionary<string, (EssentialsDevice Device, bool OptedOut)> _seen =
+        new Dictionary<string, (EssentialsDevice, bool)>(StringComparer.OrdinalIgnoreCase);
     private readonly Func<DateTime> _utcNow;
     private readonly TimeSpan _coalesceWindow;
     private readonly object _lock = new object();
@@ -102,6 +110,8 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     /// <param name="utcNow">Clock for event timestamps. Defaults to <see cref="DateTime.UtcNow"/>.</param>
     /// <param name="dispatchInbound">Runs the handling of each inbound message. Defaults to one at a time, in order,
     /// off the connection's receive thread. Tests pass one that runs it at once.</param>
+    /// <param name="config">The <c>iotpush</c> device's config, handed to each feature factory. Defaults to an empty
+    /// one.</param>
     public IotFeatureController(
         string key,
         IIotSink sink,
@@ -110,9 +120,11 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         Func<string, DeviceConfig> getDeviceConfig = null,
         TimeSpan? coalesceWindow = null,
         Func<DateTime> utcNow = null,
-        Action<Action> dispatchInbound = null)
+        Action<Action> dispatchInbound = null,
+        IotPushConfig config = null)
     {
         Key = key;
+        _config = config ?? new IotPushConfig();
         if (sink == null) throw new ArgumentNullException(nameof(sink));
         _entries = (entries ?? IotFeatureFactoryRegistry.Entries).ToList();
         _sink = new IotTopicGuard(sink, this, _entries.Select(e => e.FeatureKey));
@@ -167,8 +179,11 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         catch (Exception ex)
         {
             this.LogError(ex, "IoT settings of {device} could not be read; nothing reported for it", device.Key);
+            lock (_lock) _seen[device.Key] = (device, true);
             return;
         }
+
+        lock (_lock) _seen[device.Key] = (device, !settings.Enabled);
 
         if (!settings.Enabled)
         {
@@ -193,7 +208,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
 
             try
             {
-                feature = entry.Factory(device);
+                feature = entry.Factory(device, _config);
             }
             catch (Exception ex)
             {
@@ -236,6 +251,19 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
                         state.FeatureKey, state.SectionKey, state.Shadow.Name, owner);
                     return;
                 }
+
+                // One entry per path: a feature whose entry is the whole section has it alone, and no two devices
+                // share an entry key.
+                var entryKey = state.EntryKey;
+                var clash = _features.OfType<IotStateFeature>().FirstOrDefault(f =>
+                    f.Shadow == state.Shadow && f.SectionKey == state.SectionKey
+                    && (entryKey == null || f.EntryKey == null || f.EntryKey == entryKey));
+                if (clash != null)
+                {
+                    this.LogError("IoT feature {feature} for {device} would write {path} of {shadow}, which {other} already writes; not added",
+                        state.FeatureKey, device.Key, PathOf(state), state.Shadow.Name, clash.Device.Key);
+                    return;
+                }
                 _sectionOwners[section] = state.FeatureKey;
 
                 if (!_writers.ContainsKey(state.Shadow))
@@ -268,7 +296,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         if (feature is IotStateFeature added && _sink.IsConnected)
         {
             var current = SafeBuild(added);
-            if (current != null) WriterFor(added).Report(added.SectionKey, added.Device.Key, current);
+            if (current != null) WriterFor(added).Report(added.SectionKey, added.EntryKey, current);
         }
     }
 
@@ -342,7 +370,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
             foreach (var feature in shadow)
             {
                 var current = SafeBuild(feature);
-                if (current != null) entries.Add((feature.SectionKey, feature.Device.Key, current));
+                if (current != null) entries.Add((feature.SectionKey, feature.EntryKey, current));
             }
 
             if (entries.Count > 0) WriterFor(shadow.First()).ReportFull(entries);
@@ -374,8 +402,57 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
 
     void IIotFeatureHost.ReportState(IotStateFeature feature, JObject entry)
     {
-        WriterFor(feature).Report(feature.SectionKey, feature.Device.Key, entry);
+        WriterFor(feature).Report(feature.SectionKey, feature.EntryKey, entry);
     }
+
+    /// <summary>
+    /// Runs once every device has had its features added (from the <c>iotpush</c> device's initialization, which comes
+    /// after every device's activation): each enabled feature's <see cref="IotFeatureFactoryEntry.AfterAllDevices"/>
+    /// check, such as the warnings for devices a feature's list names that are not reported.
+    /// </summary>
+    public void AllDevicesAdded()
+    {
+        foreach (var entry in _enabled.Where(e => e.AfterAllDevices != null))
+        {
+            try
+            {
+                entry.AfterAllDevices(new IotFeatureReview(_config, this, key => WhyNotReported(entry, key)));
+            }
+            catch (Exception ex)
+            {
+                this.LogError(ex, "IoT feature {feature} failed its check after all devices were added", entry.FeatureKey);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Null when <paramref name="entry"/>'s feature exists for the device with this key; otherwise why not.
+    /// </summary>
+    private string WhyNotReported(IotFeatureFactoryEntry entry, string deviceKey)
+    {
+        if (string.IsNullOrWhiteSpace(deviceKey)) return "the key is blank";
+
+        lock (_lock)
+        {
+            if (_features.Any(f => f.FeatureKey == entry.FeatureKey
+                && string.Equals(f.Device.Key, deviceKey, StringComparison.OrdinalIgnoreCase)))
+                return null;
+
+            if (!_seen.TryGetValue(deviceKey, out var seen))
+                return "no Essentials device with that key reached IoT (no such device in the config, or it failed to activate)";
+            if (seen.OptedOut)
+                return "its config drops it from IoT (iot.enabled is false, or its iot settings could not be read)";
+            if (!entry.Matches(seen.Device))
+                return $"it does not qualify for {entry.FeatureKey}";
+            return "its feature could not be created (see the log)";
+        }
+    }
+
+    /// <summary>
+    /// <c>{section}.{entryKey}</c>, or <c>{section}</c> when the entry is the whole section. For log lines.
+    /// </summary>
+    private static string PathOf(IotStateFeature feature) =>
+        feature.EntryKey == null ? feature.SectionKey : $"{feature.SectionKey}.{feature.EntryKey}";
 
     void IIotFeatureHost.PublishEvent(IotEventFeature feature, string eventName, string schemaVersion, JObject data, string correlationId)
     {
@@ -512,9 +589,11 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     }
 
     /// <summary>
-    /// Deletes, with a null, every entry of <paramref name="reported"/> (from the <c>get</c> reply at each connect) that
-    /// is in a section a state feature here owns but that no feature here reports: a device removed from the config,
-    /// dropped from IoT or no longer qualifying. Sections no feature here owns are left alone.
+    /// Deletes, with a null, from <paramref name="reported"/> (from the <c>get</c> reply at each connect), in the
+    /// sections the state features here own: every entry no feature here reports (a device removed from the config,
+    /// dropped from IoT, no longer qualifying or no longer listed), and every field of an entry still reported that the
+    /// entry no longer has (left by a device that held the same slot before, or by an older version). Sections no
+    /// feature here owns are left alone.
     /// </summary>
     private void RemoveStaleEntries(IotShadow shadow, JObject reported)
     {
@@ -522,22 +601,51 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
 
         var features = Features.OfType<IotStateFeature>().Where(f => f.Shadow == shadow).ToList();
         var stale = new List<(string SectionKey, string EntryKey)>();
+        var staleFields = new List<(string SectionKey, string EntryKey, JObject Nulls)>();
         foreach (var sectionKey in features.Select(f => f.SectionKey).Distinct())
         {
             if (!(reported[sectionKey] is JObject entries)) continue;
 
+            var owners = features.Where(f => f.SectionKey == sectionKey).ToList();
+            var whole = owners.FirstOrDefault(f => f.EntryKey == null);
+            if (whole != null)
+            {
+                AddStaleFields(whole, entries, staleFields);
+                continue;
+            }
+
             foreach (var entry in entries.Properties())
             {
-                if (!features.Any(f => f.SectionKey == sectionKey && f.Device.Key == entry.Name))
+                var feature = owners.FirstOrDefault(f => f.EntryKey == entry.Name);
+                if (feature == null)
                     stale.Add((sectionKey, entry.Name));
+                else if (entry.Value is JObject cloudEntry)
+                    AddStaleFields(feature, cloudEntry, staleFields);
             }
         }
 
-        if (stale.Count == 0) return;
+        if (stale.Count == 0 && staleFields.Count == 0) return;
 
-        this.LogInformation("IoT {shadow}: removing entries no longer reported: {entries}",
-            shadow.Name, string.Join(", ", stale.Select(e => $"{e.SectionKey}.{e.EntryKey}")));
-        WriterFor(shadow)?.Remove(stale);
+        if (stale.Count > 0)
+            this.LogInformation("IoT {shadow}: removing entries no longer reported: {entries}",
+                shadow.Name, string.Join(", ", stale.Select(e => $"{e.SectionKey}.{e.EntryKey}")));
+        if (staleFields.Count > 0)
+            this.LogInformation("IoT {shadow}: removing fields no longer reported from {entries}",
+                shadow.Name, string.Join(", ", staleFields.Select(e => e.EntryKey == null ? e.SectionKey : $"{e.SectionKey}.{e.EntryKey}")));
+        WriterFor(shadow)?.Remove(stale, staleFields);
+    }
+
+    /// <summary>
+    /// Adds the fields of <paramref name="cloudEntry"/> that <paramref name="feature"/>'s entry no longer has.
+    /// </summary>
+    private void AddStaleFields(IotStateFeature feature, JObject cloudEntry,
+        List<(string SectionKey, string EntryKey, JObject Nulls)> staleFields)
+    {
+        var current = SafeBuild(feature);
+        if (current == null) return;
+
+        var removed = IotJson.Removed(cloudEntry, current);
+        if (removed.HasValues) staleFields.Add((feature.SectionKey, feature.EntryKey, removed));
     }
 
     /// <summary>
@@ -559,8 +667,8 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
 
     /// <summary>
     /// Hands each desired feature on <paramref name="shadow"/> its own entry of <paramref name="sections"/>
-    /// (<c>{section}.{deviceKey}</c>), then reports what it applied. Anything no desired feature owns is logged and
-    /// ignored.
+    /// (<c>{section}.{entryKey}</c>, or the whole section for a feature whose <see cref="IotStateFeature.EntryKey"/> is
+    /// null), then reports what it applied. Anything no desired feature owns is logged and ignored.
     /// </summary>
     private void ApplyDesired(IotShadow shadow, JObject sections, string source)
     {
@@ -589,6 +697,13 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
                 continue;
             }
 
+            var whole = owners.FirstOrDefault(f => f.EntryKey == null);
+            if (whole != null)
+            {
+                ApplyEntry(whole, (IIotDesiredTarget)whole, section.Value, source);
+                continue;
+            }
+
             if (!(section.Value is JObject entries))
             {
                 this.LogWarning("IoT {source} section {section} of {shadow} ignored: not an object keyed by device",
@@ -599,7 +714,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
 
             foreach (var entry in entries.Properties())
             {
-                var feature = owners.FirstOrDefault(f => f.Device.Key == entry.Name);
+                var feature = owners.FirstOrDefault(f => f.EntryKey == entry.Name);
                 if (feature == null)
                 {
                     this.LogWarning("IoT {source} {section}.{device} of {shadow} ignored: no such device uses the feature",
@@ -655,7 +770,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
 
         // Report what the device now holds, so the delta clears.
         var current = SafeBuild(feature);
-        if (current != null) WriterFor(feature).Report(feature.SectionKey, feature.Device.Key, current);
+        if (current != null) WriterFor(feature).Report(feature.SectionKey, feature.EntryKey, current);
     }
 
     /// <summary>

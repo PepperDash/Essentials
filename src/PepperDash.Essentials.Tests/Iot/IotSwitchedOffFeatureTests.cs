@@ -99,7 +99,7 @@ public class IotSwitchedOffFeatureTests
             desired = new { levels = new { dev2 = new { level = 50 } } },
             reported = new
             {
-                readings = new { dev1 = new { reading = 0, label = "label" } },
+                readings = new { dev1 = new { reading = 0 } },
                 levels = new { dev2 = new { level = 10 } },
                 other = new { x = new { y = 1 } },
             },
@@ -119,7 +119,7 @@ public class IotSwitchedOffFeatureTests
         sink.Connect();
         sink.Sent.Clear();
 
-        ReceiveDocument(sink, new { reported = new { readings = new { dev1 = new { reading = 0, label = "label" } } } });
+        ReceiveDocument(sink, new { reported = new { readings = new { dev1 = new { reading = 0 } } } });
 
         sink.ShadowUpdates.Should().BeEmpty();
     }

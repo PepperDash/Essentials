@@ -61,6 +61,32 @@ internal static class IotJson
     }
 
     /// <summary>
+    /// Only the deletions of <see cref="Diff"/>: a null for each field of <paramref name="previous"/> that
+    /// <paramref name="current"/> no longer has, nested objects followed. Empty when nothing is gone.
+    /// </summary>
+    public static JObject Removed(JObject previous, JObject current)
+    {
+        var removed = new JObject();
+        if (previous == null || current == null) return removed;
+
+        foreach (var field in previous.Properties())
+        {
+            var now = current[field.Name];
+            if (now == null)
+            {
+                removed[field.Name] = JValue.CreateNull();
+            }
+            else if (field.Value is JObject before && now is JObject after)
+            {
+                var nested = Removed(before, after);
+                if (nested.HasValues) removed[field.Name] = nested;
+            }
+        }
+
+        return removed;
+    }
+
+    /// <summary>
     /// Applies an update to a document the way AWS applies one to a shadow.
     /// </summary>
     public static void Merge(JObject target, JObject update)

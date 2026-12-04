@@ -13,7 +13,8 @@ namespace PepperDash.Essentials.Iot;
 /// take that shadow's document over the 8 KB shadow limit. There is one writer per shadow in use.
 /// </summary>
 /// <remarks>
-/// Layout: <c>reported.{sectionKey}.{entryKey}</c>, plus <c>reported.schemaVersion</c> on full reports.
+/// Layout: <c>reported.{sectionKey}.{entryKey}</c>, or <c>reported.{sectionKey}</c> when the entry key is null (the
+/// entry is the whole section), plus <c>reported.schemaVersion</c> on full reports.
 /// </remarks>
 internal sealed class IotShadowWriter : IDisposable
 {
@@ -90,15 +91,14 @@ internal sealed class IotShadowWriter : IDisposable
             var reported = new JObject { ["schemaVersion"] = IotLimits.ShadowSchemaVersion };
             foreach (var (sectionKey, entryKey, entry) in entries)
             {
-                var section = Section(reported, sectionKey);
-                var before = (_sent[sectionKey] as JObject)?[entryKey] as JObject;
+                var before = Sent(sectionKey, entryKey);
                 var full = (JObject)entry.DeepClone();
                 if (before != null)
                 {
                     foreach (var field in before.Properties())
                         if (full[field.Name] == null) full[field.Name] = JValue.CreateNull();
                 }
-                section[entryKey] = full;
+                Put(reported, sectionKey, entryKey, full);
             }
 
             Send(reported);
@@ -106,18 +106,25 @@ internal sealed class IotShadowWriter : IDisposable
     }
 
     /// <summary>
-    /// Deletes entries from <c>reported</c> with a null, now. Used for entries this program no longer reports.
+    /// Deletes, with a null, in one update now: whole entries this program no longer reports, and fields of entries it
+    /// still reports that it no longer has (<paramref name="fields"/>: the nulls to send, by entry; a null entry key is
+    /// the whole section).
     /// </summary>
-    public void Remove(IEnumerable<(string SectionKey, string EntryKey)> entries)
+    public void Remove(
+        IEnumerable<(string SectionKey, string EntryKey)> entries,
+        IEnumerable<(string SectionKey, string EntryKey, JObject Nulls)> fields = null)
     {
         lock (_lock)
         {
             var reported = new JObject();
-            foreach (var (sectionKey, entryKey) in entries)
+            foreach (var (sectionKey, entryKey) in entries ?? Array.Empty<(string, string)>())
             {
                 _pending.Remove((sectionKey, entryKey));
                 Section(reported, sectionKey)[entryKey] = JValue.CreateNull();
             }
+
+            foreach (var (sectionKey, entryKey, nulls) in fields ?? Array.Empty<(string, string, JObject)>())
+                Put(reported, sectionKey, entryKey, nulls.DeepClone());
 
             if (reported.HasValues) Send(reported);
         }
@@ -175,9 +182,9 @@ internal sealed class IotShadowWriter : IDisposable
             var reported = new JObject();
             foreach (var pair in _pending)
             {
-                var before = (_sent[pair.Key.SectionKey] as JObject)?[pair.Key.EntryKey] as JObject;
+                var before = Sent(pair.Key.SectionKey, pair.Key.EntryKey);
                 var partial = IotJson.Diff(before, pair.Value);
-                if (partial.HasValues) Section(reported, pair.Key.SectionKey)[pair.Key.EntryKey] = partial;
+                if (partial.HasValues) Put(reported, pair.Key.SectionKey, pair.Key.EntryKey, partial);
             }
             _pending.Clear();
 
@@ -235,6 +242,26 @@ internal sealed class IotShadowWriter : IDisposable
 
         IotJson.Merge(_sent, reported);
         _counters.ShadowUpdateSent();
+    }
+
+    /// <summary>
+    /// The entry as this program last sent it; the whole section when <paramref name="entryKey"/> is null. Must hold
+    /// the lock.
+    /// </summary>
+    private JObject Sent(string sectionKey, string entryKey)
+    {
+        var section = _sent[sectionKey] as JObject;
+        return entryKey == null ? section : section?[entryKey] as JObject;
+    }
+
+    /// <summary>
+    /// Puts an entry's value in an update: under its section, or as the section when <paramref name="entryKey"/> is
+    /// null.
+    /// </summary>
+    private static void Put(JObject reported, string sectionKey, string entryKey, JToken value)
+    {
+        if (entryKey == null) reported[sectionKey] = value;
+        else Section(reported, sectionKey)[entryKey] = value;
     }
 
     private static JObject Section(JObject reported, string sectionKey)

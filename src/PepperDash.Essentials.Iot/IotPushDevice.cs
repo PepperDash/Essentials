@@ -34,6 +34,7 @@ namespace PepperDash.Essentials.Iot;
     ""properties"": {
         ""enabled"": true,
         ""features"": [],
+        ""commStatusDevices"": [],
         ""thingName"": ""<env>-ggv2-<companyId>-<deviceId>"",
         ""mode"": ""direct"",
         ""endpoint"": ""<prefix>-ats.iot.<region>.amazonaws.com""
@@ -131,7 +132,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
         if (_enabled)
         {
             // Subscribed after the handlers above, so the feedback is current before the full report goes out.
-            _features = new IotFeatureController(key, this, config.Features);
+            _features = new IotFeatureController(key, this, config.Features, config: config);
         }
         else
         {
@@ -162,9 +163,14 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     internal IotFeatureController Features => _features;
 
     /// <summary>
-    /// Starts connecting once every device has been activated and has had its features added.
+    /// Starts connecting once every device has been activated and has had its features added. First runs each
+    /// feature's check over the whole program, such as the warnings for listed devices that are not reported.
     /// </summary>
-    protected override void Initialize() => StartConnection();
+    protected override void Initialize()
+    {
+        _features?.AllDevicesAdded();
+        StartConnection();
+    }
 
     /// <summary>
     /// Reads the credentials from the secret store and starts connecting. False, with each problem logged, when they

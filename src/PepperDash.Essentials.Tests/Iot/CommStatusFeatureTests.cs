@@ -1,10 +1,16 @@
+using System.Collections.Concurrent;
 using FluentAssertions;
 using Newtonsoft.Json.Linq;
 using PepperDash.Core;
 using PepperDash.Essentials.Core;
 using PepperDash.Essentials.Core.DeviceInfo;
 using PepperDash.Essentials.Iot;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 using Xunit;
+using Debug = PepperDash.Core.Debug;
+using static PepperDash.Essentials.Tests.Iot.IotConnectionTest;
 
 namespace PepperDash.Essentials.Tests.Iot;
 
@@ -71,29 +77,56 @@ internal sealed class OnlineOnlyDevice : EssentialsDevice, IOnline
 }
 
 /// <summary>
-/// The <c>comm-status</c> feature: each device's communication status and identity under <c>devices.{deviceKey}</c> of
-/// the essentials-push shadow, changes only, and a device no longer reported deleted with a null at connect.
+/// The <c>comm-status</c> feature: the devices the iotpush config's <c>commStatusDevices</c> lists, each under
+/// <c>devices.d{n}</c> of the essentials-push shadow by its position, changes only, and a slot no longer held deleted
+/// with a null at connect.
 /// </summary>
-public class CommStatusFeatureTests
+// Serialized with the other tests that replace the global logger.
+[Collection(GlobalRoutingStateCollection.Name)]
+public sealed class CommStatusFeatureTests : IDisposable
 {
+    private sealed class CaptureSink : ILogEventSink
+    {
+        public ConcurrentQueue<LogEvent> Events { get; } = new();
+        public void Emit(LogEvent logEvent) => Events.Enqueue(logEvent);
+    }
+
+    private readonly CaptureSink _log = new();
     private DateTime _now = IotTest.Now;
+
+    public CommStatusFeatureTests()
+    {
+        Debug.UpdateLoggerConfiguration(new LoggerConfiguration().MinimumLevel.Verbose().Enrich.FromLogContext()
+            .WriteTo.Sink(_log));
+    }
+
+    public void Dispose() => Debug.UpdateLoggerConfiguration(new LoggerConfiguration().MinimumLevel.Verbose());
 
     private IotFeatureFactoryEntry Entry() => new(
         typeof(ICommunicationMonitor),
         CommStatusFeature.FeatureName,
-        d => new CommStatusFeature(d, "testtype", () => _now),
+        (d, config) => CommStatusFeature.Create(d, config, "testtype", () => _now),
         predicate: CommStatusFeature.Qualifies,
         shadow: CommStatusFeature.FeatureShadow,
-        sectionKey: CommStatusFeature.Section);
+        sectionKey: CommStatusFeature.Section,
+        afterAllDevices: CommStatusFeature.Review);
 
+    private static IotPushConfig Listing(IEnumerable<string> keys) => new() { CommStatusDevices = keys.ToList() };
+
+    /// <summary>
+    /// A controller with every device added. <paramref name="listed"/> is <c>commStatusDevices</c>; by default the
+    /// devices' keys in order.
+    /// </summary>
     private (FakeSink sink, IotFeatureController controller) Create(
-        IEnumerable<EssentialsDevice> devices, object? iot = null, IEnumerable<string>? features = null)
+        IEnumerable<EssentialsDevice> devices, object? iot = null, IEnumerable<string>? features = null,
+        IEnumerable<string>? listed = null)
     {
         var list = devices.ToList();
         var sink = new FakeSink();
         var controller = IotTest.Controller(sink, list.Select(d => IotTest.Config(d.Key, iot)), new[] { Entry() },
-            features: features);
+            features: features, config: Listing(listed ?? list.Select(d => d.Key)));
         foreach (var device in list) controller.AddFeaturesForDevice(device);
+        controller.AllDevicesAdded();
         return (sink, controller);
     }
 
@@ -110,8 +143,16 @@ public class CommStatusFeatureTests
     private static void ReceiveReported(FakeSink sink, object reported) =>
         sink.ReceiveShadow("get/accepted", new { state = new { reported } });
 
+    private List<string> Warnings() => _log.Events
+        .Where(e => e.Level == LogEventLevel.Warning && e.MessageTemplate.Text.StartsWith("IoT comm-status"))
+        .Select(e => e.RenderMessage())
+        .ToList();
+
+    private static IEnumerable<string> Slots(JObject reported) =>
+        ((JObject)reported["devices"]!).Properties().Select(p => p.Name);
+
     [Fact]
-    public void AtConnect_ADeviceIsReportedUnderDevices_WithStatusOnlineMessageSinceAndIdentity()
+    public void AtConnect_ADeviceIsReportedInSlotD1_WithKeyStatusOnlineMessageSinceAndIdentity()
     {
         var device = new MonitoredDevice("display-1");
         device.SetStatus(MonitorStatus.IsOk, "OK");
@@ -128,11 +169,149 @@ public class CommStatusFeatureTests
         sink.Connect();
 
         ShouldEqual(sink.SingleReported, """
-            {"schemaVersion":"1.0","devices":{"display-1":{
-              "name":"Main Display","type":"testtype","status":"ok","online":true,"message":"OK","since":"2026-12-02T15:04:05Z",
+            {"schemaVersion":"1.0","devices":{"d1":{
+              "key":"display-1","name":"Main Display","type":"testtype","status":"ok","online":true,"message":"OK",
+              "since":"2026-12-02T15:04:05Z",
               "identity":{"serialNumber":"SN-0001","macAddress":"00:11:22:aa:bb:cc","hostName":"display-host",
                           "ipAddress":"192.0.2.10","firmwareVersion":"1.2.3"}}}}
             """);
+    }
+
+    [Fact]
+    public void EachListedDevice_IsReportedInTheSlotOfItsPosition_NotInTheOrderDevicesAreAdded()
+    {
+        var a = new MonitoredDevice("display-1");
+        var b = new OnlineOnlyDevice("codec-1");
+        var c = new MonitoredDevice("display-2");
+        var (sink, _) = Create(new EssentialsDevice[] { a, b, c }, listed: new[] { "codec-1", "display-2", "display-1" });
+
+        sink.Connect();
+
+        var devices = sink.SingleReported["devices"]!;
+        devices["d1"]!["key"]!.Value<string>().Should().Be("codec-1");
+        devices["d2"]!["key"]!.Value<string>().Should().Be("display-2");
+        devices["d3"]!["key"]!.Value<string>().Should().Be("display-1");
+        Slots(sink.SingleReported).Should().BeEquivalentTo("d1", "d2", "d3");
+        Warnings().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ListedKeys_MatchDeviceKeysWithCaseIgnored_AndTheEntryKeepsTheDevicesOwnKey()
+    {
+        var (sink, _) = Create(new[] { new MonitoredDevice("Display-1") }, listed: new[] { "display-1" });
+
+        sink.Connect();
+
+        sink.SingleReported["devices"]!["d1"]!["key"]!.Value<string>().Should().Be("Display-1");
+    }
+
+    [Fact]
+    public void ADeviceThatIsNotListed_IsNotReported_AndNothingIsLoggedForIt()
+    {
+        var listed = new MonitoredDevice("display-1");
+        var unlisted = new MonitoredDevice("display-2");
+        var (sink, controller) = Create(new[] { listed, unlisted }, listed: new[] { "display-1" });
+
+        sink.Connect();
+
+        controller.Features.Select(f => f.Device).Should().Equal(listed);
+        Slots(sink.SingleReported).Should().Equal("d1");
+        Warnings().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AListedKeyWithNoDevice_LeavesItsSlotEmpty_TheOthersKeepTheirPositions_AndIsLogged()
+    {
+        var (sink, _) = Create(new[] { new MonitoredDevice("display-1") }, listed: new[] { "missing-1", "display-1" });
+
+        sink.Connect();
+
+        Slots(sink.SingleReported).Should().Equal("d2");
+        Warnings().Should().ContainSingle().Which.Should()
+            .Contain("\"missing-1\" is not reported and slot \"d1\" stays empty: \"no Essentials device with that key");
+    }
+
+    [Fact]
+    public void AListedDeviceThatDoesNotQualify_LeavesItsSlotEmpty_AndIsLogged()
+    {
+        var (sink, _) = Create(new EssentialsDevice[] { new PlainDevice("plain"), new MonitoredDevice("display-1") },
+            listed: new[] { "plain", "display-1" });
+
+        sink.Connect();
+
+        Slots(sink.SingleReported).Should().Equal("d2");
+        Warnings().Should().ContainSingle().Which.Should()
+            .Contain("\"plain\" is not reported and slot \"d1\" stays empty: \"it does not qualify for comm-status");
+    }
+
+    [Fact]
+    public void AListedDeviceDroppedFromIot_LeavesItsSlotEmpty_AndIsLogged()
+    {
+        var (sink, _) = Create(new[] { new MonitoredDevice("display-1") }, iot: IotTest.Off);
+
+        sink.Connect();
+
+        sink.ShadowUpdates.Should().BeEmpty();
+        Warnings().Should().ContainSingle().Which.Should().Contain("iot.enabled is false");
+    }
+
+    [Fact]
+    public void MoreThanSixteenKeys_TheFirstSixteenAreReported_TheRestIgnored_AndItIsLogged()
+    {
+        var devices = Enumerable.Range(1, 18).Select(i => new MonitoredDevice($"dev{i}")).ToList();
+        var (sink, controller) = Create(devices);
+
+        sink.Connect();
+
+        Slots(sink.SingleReported).Should().BeEquivalentTo(Enumerable.Range(1, 16).Select(i => $"d{i}"));
+        sink.SingleReported["devices"]!["d16"]!["key"]!.Value<string>().Should().Be("dev16");
+        controller.Features.Should().HaveCount(16);
+        Warnings().Should().ContainSingle().Which.Should()
+            .Contain("lists 18 devices; only the first 16 are reported").And.Contain("dev17, dev18");
+    }
+
+    [Fact]
+    public void AKeyListedTwice_IsReportedOnlyInItsFirstSlot_AndTheOtherStaysEmpty()
+    {
+        var (sink, _) = Create(new[] { new MonitoredDevice("display-1"), new MonitoredDevice("display-2") },
+            listed: new[] { "display-1", "display-1", "display-2" });
+
+        sink.Connect();
+
+        Slots(sink.SingleReported).Should().BeEquivalentTo("d1", "d3");
+        Warnings().Should().ContainSingle().Which.Should().Contain("\"display-1\" is listed again for slot \"d2\"");
+    }
+
+    [Fact]
+    public void AnEmptyList_ReportsNoDevice_AndIsLogged()
+    {
+        var (sink, controller) = Create(new[] { new MonitoredDevice("display-1") }, listed: Array.Empty<string>());
+
+        sink.Connect();
+
+        controller.Features.Should().BeEmpty();
+        sink.ShadowUpdates.Should().BeEmpty();
+        Warnings().Should().ContainSingle().Which.Should().Contain("lists no device");
+    }
+
+    [Theory]
+    [InlineData(new[] { "a", "b" }, "b", "d2")]
+    [InlineData(new[] { "a", "b" }, "B", "d2")]
+    [InlineData(new[] { "a", "b", "a" }, "a", "d1")]
+    [InlineData(new[] { "a" }, "c", null)]
+    [InlineData(new string[0], "a", null)]
+    public void SlotFor_IsTheFirstPosition_CaseIgnored(string[] listed, string key, string? expected)
+    {
+        CommStatusFeature.SlotFor(listed, key).Should().Be(expected);
+    }
+
+    [Fact]
+    public void SlotFor_StopsAtSixteen()
+    {
+        var listed = Enumerable.Range(1, 17).Select(i => $"dev{i}").ToList();
+
+        CommStatusFeature.SlotFor(listed, "dev16").Should().Be("d16");
+        CommStatusFeature.SlotFor(listed, "dev17").Should().BeNull();
     }
 
     [Theory]
@@ -148,7 +327,7 @@ public class CommStatusFeatureTests
 
         sink.Connect();
 
-        var entry = sink.SingleReported["devices"]!["dev1"]!;
+        var entry = sink.SingleReported["devices"]!["d1"]!;
         entry["status"]!.Value<string>().Should().Be(expected);
         entry["online"]!.Value<bool>().Should().Be(online);
     }
@@ -167,7 +346,7 @@ public class CommStatusFeatureTests
         controller.FlushState();
 
         ShouldEqual(sink.SingleReported,
-            """{"devices":{"dev1":{"status":"error","online":false,"since":"2026-12-02T15:09:05Z"}}}""");
+            """{"devices":{"d1":{"status":"error","online":false,"since":"2026-12-02T15:09:05Z"}}}""");
     }
 
     [Fact]
@@ -183,7 +362,26 @@ public class CommStatusFeatureTests
         device.SetStatus(MonitorStatus.InError, "Timed out");
         controller.FlushState();
 
-        ShouldEqual(sink.SingleReported, """{"devices":{"dev1":{"message":"Timed out"}}}""");
+        ShouldEqual(sink.SingleReported, """{"devices":{"d1":{"message":"Timed out"}}}""");
+    }
+
+    [Fact]
+    public void ChangesWithinTheWindow_AreSentAsOneUpdate()
+    {
+        var first = new MonitoredDevice("dev1");
+        var second = new MonitoredDevice("dev2");
+        var (sink, controller) = Create(new[] { first, second });
+        sink.Connect();
+        sink.Sent.Clear();
+
+        first.SetStatus(MonitorStatus.InError, "Timed out");
+        second.SetStatus(MonitorStatus.InWarning);
+        first.SetStatus(MonitorStatus.InError, "Connection refused");
+        controller.FlushState();
+
+        var devices = sink.SingleReported["devices"]!;
+        devices["d1"]!["message"]!.Value<string>().Should().Be("Connection refused");
+        devices["d2"]!["status"]!.Value<string>().Should().Be("warning");
     }
 
     [Theory]
@@ -198,8 +396,9 @@ public class CommStatusFeatureTests
         sink.Connect();
 
         ShouldEqual(sink.SingleReported, """
-            {"schemaVersion":"1.0","devices":{"codec-1":{
-              "name":"Room Codec","type":"testtype","status":"STATUS","online":ONLINE,"since":"2026-12-02T15:04:05Z"}}}
+            {"schemaVersion":"1.0","devices":{"d1":{
+              "key":"codec-1","name":"Room Codec","type":"testtype","status":"STATUS","online":ONLINE,
+              "since":"2026-12-02T15:04:05Z"}}}
             """.Replace("STATUS", status).Replace("ONLINE", online ? "true" : "false"));
     }
 
@@ -215,7 +414,7 @@ public class CommStatusFeatureTests
         device.SetOnline(false);
         controller.FlushState();
 
-        ShouldEqual(sink.SingleReported, """{"devices":{"codec-1":{"status":"error","online":false}}}""");
+        ShouldEqual(sink.SingleReported, """{"devices":{"d1":{"status":"error","online":false}}}""");
     }
 
     [Fact]
@@ -225,7 +424,7 @@ public class CommStatusFeatureTests
 
         sink.Connect();
 
-        sink.SingleReported["devices"]!["codec-1"]!["identity"].Should().BeNull();
+        sink.SingleReported["devices"]!["d1"]!["identity"].Should().BeNull();
     }
 
     [Fact]
@@ -237,7 +436,7 @@ public class CommStatusFeatureTests
 
         sink.Connect();
 
-        sink.SingleReported["devices"]!["dev1"]!["identity"].Should().BeNull();
+        sink.SingleReported["devices"]!["d1"]!["identity"].Should().BeNull();
     }
 
     [Fact]
@@ -253,7 +452,7 @@ public class CommStatusFeatureTests
         controller.FlushState();
 
         ShouldEqual(sink.SingleReported,
-            """{"devices":{"dev1":{"identity":{"firmwareVersion":"2.0","ipAddress":"192.0.2.10"}}}}""");
+            """{"devices":{"d1":{"identity":{"firmwareVersion":"2.0","ipAddress":"192.0.2.10"}}}}""");
     }
 
     [Fact]
@@ -268,7 +467,7 @@ public class CommStatusFeatureTests
         device.SetInfo(new DeviceInfo());
         controller.FlushState();
 
-        ShouldEqual(sink.SingleReported, """{"devices":{"dev1":{"identity":null}}}""");
+        ShouldEqual(sink.SingleReported, """{"devices":{"d1":{"identity":null}}}""");
     }
 
     [Theory]
@@ -286,7 +485,7 @@ public class CommStatusFeatureTests
     }
 
     [Fact]
-    public void AtConnect_ADeviceInTheCloudThatIsNoLongerReported_IsDeletedWithANull_OtherSectionsAreLeftAlone()
+    public void AtConnect_ASlotInTheCloudThatNoDeviceHolds_IsDeletedWithANull_OtherSectionsAreLeftAlone()
     {
         var (sink, _) = Create(new MonitoredDevice("dev1"));
         sink.Connect();
@@ -295,11 +494,46 @@ public class CommStatusFeatureTests
         ReceiveReported(sink, new
         {
             schemaVersion = "1.0",
-            devices = new { dev1 = new { status = "ok" }, removed1 = new { status = "error" } },
-            other = new { removed1 = new { } },
+            devices = new { d1 = new { key = "dev1", status = "ok" }, d2 = new { key = "gone", status = "error" } },
+            other = new { d2 = new { } },
         });
 
-        ShouldEqual(sink.SingleReported, """{"devices":{"removed1":null}}""");
+        ShouldEqual(sink.SingleReported, """{"devices":{"d2":null}}""");
+    }
+
+    [Fact]
+    public void AtConnect_AnOldEntryKeyedByDeviceKey_IsDeletedWithANull()
+    {
+        var (sink, _) = Create(new MonitoredDevice("dev1"));
+        sink.Connect();
+        sink.Sent.Clear();
+
+        ReceiveReported(sink, new { devices = new { d1 = new { key = "dev1" }, dev1 = new { status = "ok" } } });
+
+        ShouldEqual(sink.SingleReported, """{"devices":{"dev1":null}}""");
+    }
+
+    [Fact]
+    public void AtConnect_FieldsASlotsEarlierDeviceLeft_ThatItsDeviceNowLacks_AreDeletedWithANull()
+    {
+        var (sink, _) = Create(new OnlineOnlyDevice("codec-1"));
+        sink.Connect();
+        sink.Sent.Clear();
+
+        ReceiveReported(sink, new
+        {
+            devices = new
+            {
+                d1 = new
+                {
+                    key = "codec-1", name = "Room Codec", type = "testtype", status = "error", online = false,
+                    since = "2026-12-02T15:04:05Z", message = "Timed out",
+                    identity = new { serialNumber = "SN-OLD" },
+                },
+            },
+        });
+
+        ShouldEqual(sink.SingleReported, """{"devices":{"d1":{"message":null,"identity":null}}}""");
     }
 
     [Fact]
@@ -309,29 +543,30 @@ public class CommStatusFeatureTests
         sink.Connect();
         sink.Sent.Clear();
 
-        ReceiveReported(sink, new { devices = new { dev1 = new { status = "ok" } } });
+        ReceiveReported(sink, new { devices = new { d1 = new { status = "ok" } } });
 
         sink.Sent.Should().BeEmpty();
     }
 
     [Fact]
-    public void ADeviceOptedOut_IsNotReported_AndItsOldEntryIsDeleted()
+    public void ADeviceOptedOut_IsNotReported_AndItsOldSlotIsDeleted()
     {
         var reported = new MonitoredDevice("dev1");
         var optedOut = new MonitoredDevice("dev2");
         var sink = new FakeSink();
         var controller = IotTest.Controller(sink,
-            new[] { IotTest.Config("dev1", null), IotTest.Config("dev2", IotTest.Off) }, new[] { Entry() });
+            new[] { IotTest.Config("dev1", null), IotTest.Config("dev2", IotTest.Off) }, new[] { Entry() },
+            config: Listing(new[] { "dev1", "dev2" }));
         controller.AddFeaturesForDevice(reported);
         controller.AddFeaturesForDevice(optedOut);
 
         sink.Connect();
-        ((JObject)sink.SingleReported["devices"]!).Properties().Select(p => p.Name).Should().Equal("dev1");
+        Slots(sink.SingleReported).Should().Equal("d1");
         sink.Sent.Clear();
 
-        ReceiveReported(sink, new { devices = new { dev1 = new { }, dev2 = new { } } });
+        ReceiveReported(sink, new { devices = new { d1 = new { }, d2 = new { } } });
 
-        ShouldEqual(sink.SingleReported, """{"devices":{"dev2":null}}""");
+        ShouldEqual(sink.SingleReported, """{"devices":{"d2":null}}""");
     }
 
     [Fact]
@@ -346,10 +581,11 @@ public class CommStatusFeatureTests
         sink.Gets.Should().ContainSingle();
         sink.ShadowUpdates.Should().BeEmpty();
 
-        ReceiveReported(sink, new { devices = new { dev1 = new { } } });
+        ReceiveReported(sink, new { devices = new { d1 = new { } } });
 
         controller.Features.Should().BeEmpty();
         ShouldEqual(sink.SingleReported, """{"devices":null}""");
+        Warnings().Should().BeEmpty("the list is checked only when the feature is on");
     }
 
     [Fact]
@@ -383,7 +619,24 @@ public class CommStatusFeatureTests
     }
 
     [Fact]
-    public void TheShippedRegistry_HasCommStatus_ForDevicesWithACommMonitorOrIOnline()
+    public void TheIotpushDevice_HandsItsCommStatusDevicesToTheShippedFeature()
+    {
+        var config = Direct();
+        config.Features = new List<string> { CommStatusFeature.FeatureName };
+        config.CommStatusDevices = new List<string> { "codec-1", "display-1" };
+        var iot = new IotPushDevice("iot", "AWS IoT", config, () => null!, new FakeBroker().Create,
+            (d, t) => Task.CompletedTask, new Secrets().Read);
+
+        iot.AddFeaturesForDevice(new MonitoredDevice("display-1"));
+        iot.AddFeaturesForDevice(new MonitoredDevice("display-2"));
+
+        iot.Features!.Features.OfType<CommStatusFeature>().Select(f => (f.Device.Key, f.EntryKey))
+            .Should().Equal(("display-1", "d2"));
+        iot.Features.Dispose();
+    }
+
+    [Fact]
+    public void TheShippedRegistry_HasCommStatus_ForListedDevicesWithACommMonitorOrIOnline()
     {
         var entry = IotFeatureFactoryRegistry.Entries.Should()
             .ContainSingle(e => e.FeatureKey == "comm-status").Subject;
@@ -391,9 +644,14 @@ public class CommStatusFeatureTests
         entry.Matches(new MonitoredDevice("a")).Should().BeTrue();
         entry.Matches(new OnlineOnlyDevice("b")).Should().BeTrue();
         entry.Matches(new PlainDevice("c")).Should().BeFalse();
+        entry.AfterAllDevices.Should().NotBeNull();
 
-        var feature = entry.Factory(new OnlineOnlyDevice("d")).Should().BeOfType<CommStatusFeature>().Subject;
+        var config = Listing(new[] { "x", "d" });
+        var feature = entry.Factory(new OnlineOnlyDevice("d"), config).Should().BeOfType<CommStatusFeature>().Subject;
         feature.Shadow.Should().Be(IotShadow.EssentialsPush);
         feature.SectionKey.Should().Be("devices");
+        feature.EntryKey.Should().Be("d2");
+
+        entry.Factory(new OnlineOnlyDevice("unlisted"), config).Should().BeNull();
     }
 }
