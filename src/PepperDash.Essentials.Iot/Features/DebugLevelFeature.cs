@@ -10,8 +10,8 @@ using Serilog.Events;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// The program's entry under <c>debug.{iotpushKey}</c> of the <c>essentials-push</c> shadow, the same shape in
-/// <c>desired</c> and <c>reported</c> (spec 0.3.0, <c>debug-level.json</c>).
+/// The program's entry: the whole <c>debug</c> section of the <c>essentials-push</c> shadow, the same shape in
+/// <c>desired</c> and <c>reported</c> (spec 0.4.0, <c>debug-level.json</c>).
 /// </summary>
 internal sealed class DebugLevelEntry
 {
@@ -25,14 +25,14 @@ internal sealed class DebugLevelEntry
 
 /// <summary>
 /// Desired feature <c>debug-level</c>, the worked example of a desired feature: Portal sets the program's console debug
-/// level (the level <c>appdebug</c> sets) by writing <c>desired.debug.{iotpushKey}.level</c> in the
-/// <c>essentials-push</c> shadow; the processor applies it and reports the level it now has under
-/// <c>reported.debug.{iotpushKey}</c>.
+/// level (the level <c>appdebug</c> sets) by writing <c>desired.debug.level</c> in the <c>essentials-push</c> shadow;
+/// the processor applies it and reports the level it now has at <c>reported.debug.level</c>.
 /// </summary>
 /// <remarks>
 /// <para>
 /// The debug level belongs to the program, and the <c>iotpush</c> device is the program's one IoT device, so the
-/// feature is created only for that device and its entry is keyed by the iotpush device's key.
+/// feature is created only for that device. Its entry is the whole <c>debug</c> section (<see cref="EntryKey"/> is
+/// null): one fixed path on every processor, which Portal can define as one property.
 /// </para>
 /// <para>
 /// Only the six Essentials debug levels are accepted, by name and exactly as written (<see cref="Levels"/>; the same
@@ -73,6 +73,11 @@ internal sealed class DebugLevelFeature : IotDesiredFeature<DebugLevelEntry>
         _readLevel = readLevel ?? (() => Debug.ConsoleMinimumLogLevel);
         _setLevel = setLevel ?? (level => Debug.SetDebugLevel(level));
     }
+
+    /// <summary>
+    /// Null: the entry is the whole <c>debug</c> section, so the level is always at <c>debug.level</c>.
+    /// </summary>
+    public override string EntryKey => null;
 
     /// <summary>
     /// Only the iotpush device: the debug level is the program's.

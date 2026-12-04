@@ -12,9 +12,9 @@ using Debug = PepperDash.Core.Debug;
 namespace PepperDash.Essentials.Tests.Iot;
 
 /// <summary>
-/// The <c>debug-level</c> desired feature: Portal writes <c>desired.debug.{iotpushKey}.level</c> in the essentials-push
-/// shadow; the processor applies only an Essentials debug level, by its exact name, logs the change and reports the
-/// level it now has under <c>reported.debug.{iotpushKey}</c>.
+/// The <c>debug-level</c> desired feature: Portal writes <c>desired.debug.level</c> in the essentials-push shadow, one
+/// fixed path on every processor; the processor applies only an Essentials debug level, by its exact name, logs the
+/// change and reports the level it now has at <c>reported.debug.level</c>.
 /// </summary>
 // Serialized with the other tests that replace the global logger.
 [Collection(GlobalRoutingStateCollection.Name)]
@@ -74,11 +74,45 @@ public sealed class DebugLevelFeatureTests : IDisposable
     private void Delta(object debug) => _sink.ReceiveShadow("update/delta", new { state = new { debug }, version = 3 });
 
     [Fact]
-    public void AtConnect_TheLevelIsReportedUnderDebugKeyedByTheIotpushDevice()
+    public void AtConnect_TheLevelIsReportedAtTheFixedPathDebugLevel()
     {
         _sink.Connect();
 
-        ShouldEqual(_sink.SingleReported, """{"schemaVersion":"1.0","debug":{"iot":{"level":"Information"}}}""");
+        ShouldEqual(_sink.SingleReported, """{"schemaVersion":"1.0","debug":{"level":"Information"}}""");
+    }
+
+    [Fact]
+    public void ThePath_DoesNotDependOnTheIotpushDevicesKey()
+    {
+        var iot = new IotPushDevice("processor-iot", "AWS IoT", Direct(), () => null!, new FakeBroker().Create,
+            (d, t) => Task.CompletedTask, new Secrets().Read);
+        var sink = new FakeSink();
+        var controller = IotTest.Controller(sink, new[] { IotTest.Config("processor-iot", null) }, new[] { Entry() });
+        controller.AddFeaturesForDevice(iot);
+
+        sink.Connect();
+        sink.ReceiveShadow("update/delta", new { state = new { debug = new { level = "Debug" } }, version = 3 });
+        controller.FlushState();
+
+        _set.Should().Equal(LogEventLevel.Debug);
+        sink.ShadowUpdates.Select(u => u.Payload["state"]!["reported"]!["debug"]!.ToString(Newtonsoft.Json.Formatting.None))
+            .Should().Equal("{\"level\":\"Information\"}", "{\"level\":\"Debug\"}");
+        controller.Dispose();
+    }
+
+    [Fact]
+    public void AtConnect_AnEntryInTheOldShape_KeyedByTheIotpushDevice_IsDeletedWithANull()
+    {
+        ConnectAndClear();
+
+        _sink.ReceiveShadow("get/accepted", new
+        {
+            state = new { reported = new { debug = new { level = "Information", iot = new { level = "Debug" } } } },
+            version = 4,
+        });
+
+        ShouldEqual(_sink.SingleReported, """{"debug":{"iot":null}}""");
+        _set.Should().BeEmpty();
     }
 
     [Fact]
@@ -90,15 +124,15 @@ public sealed class DebugLevelFeatureTests : IDisposable
         {
             state = new
             {
-                desired = new { debug = new { iot = new { level = "Debug" } } },
-                reported = new { debug = new { iot = new { level = "Information" } } },
+                desired = new { debug = new { level = "Debug" } },
+                reported = new { debug = new { level = "Information" } },
             },
             version = 4,
         });
         _controller.FlushState();
 
         _set.Should().Equal(LogEventLevel.Debug);
-        ShouldEqual(_sink.SingleReported, """{"debug":{"iot":{"level":"Debug"}}}""");
+        ShouldEqual(_sink.SingleReported, """{"debug":{"level":"Debug"}}""");
         _controller.Counters.DesiredApplied.Should().Be(1);
     }
 
@@ -112,11 +146,11 @@ public sealed class DebugLevelFeatureTests : IDisposable
     {
         ConnectAndClear();
 
-        Delta(new { iot = new { level = name } });
+        Delta(new { level = name });
         _controller.FlushState();
 
         _set.Should().Equal(expected);
-        _sink.SingleReported["debug"]!["iot"]!["level"]!.Value<string>().Should().Be(name);
+        _sink.SingleReported["debug"]!["level"]!.Value<string>().Should().Be(name);
     }
 
     [Theory]
@@ -132,7 +166,7 @@ public sealed class DebugLevelFeatureTests : IDisposable
     {
         ConnectAndClear();
 
-        _sink.ReceiveShadow("update/delta", "{\"state\":{\"debug\":{\"iot\":{\"level\":" + level + "}}},\"version\":3}");
+        _sink.ReceiveShadow("update/delta", "{\"state\":{\"debug\":{\"level\":" + level + "}},\"version\":3}");
         _controller.FlushState();
 
         _set.Should().BeEmpty();
@@ -146,7 +180,7 @@ public sealed class DebugLevelFeatureTests : IDisposable
     {
         ConnectAndClear();
 
-        Delta(new { iot = new { other = 5 } });
+        Delta(new { other = 5 });
         _controller.FlushState();
 
         _set.Should().BeEmpty();
@@ -158,22 +192,41 @@ public sealed class DebugLevelFeatureTests : IDisposable
     {
         ConnectAndClear();
 
-        Delta(new { iot = new { level = "Information" } });
+        Delta(new { level = "Information" });
         _controller.FlushState();
 
         _set.Should().BeEmpty();
     }
 
     [Fact]
-    public void AnEntryForAnotherKey_IsIgnored()
+    public void ADesiredLevelInTheOldShape_KeyedByTheIotpushDevice_ChangesNothing()
     {
         ConnectAndClear();
 
-        Delta(new { processor = new { level = "Debug" } });
+        Delta(new { iot = new { level = "Debug" } });
         _controller.FlushState();
 
         _set.Should().BeEmpty();
-        _controller.Counters.InboundIgnored.Should().Be(1);
+        _level.Should().Be(LogEventLevel.Information);
+    }
+
+    [Fact]
+    public void ADebugSectionThatIsNotAnObject_IsRejected()
+    {
+        ConnectAndClear();
+
+        _sink.ReceiveShadow("update/delta", "{\"state\":{\"debug\":\"Debug\"},\"version\":3}");
+        _controller.FlushState();
+
+        _set.Should().BeEmpty();
+        _sink.ShadowUpdates.Should().BeEmpty();
+        _controller.Counters.DesiredRejected.Should().Be(1);
+    }
+
+    [Fact]
+    public void TheFeature_WritesTheWholeDebugSection()
+    {
+        new DebugLevelFeature(_iot).EntryKey.Should().BeNull();
     }
 
     [Fact]
@@ -181,8 +234,8 @@ public sealed class DebugLevelFeatureTests : IDisposable
     {
         ConnectAndClear();
 
-        Delta(new { iot = new { level = "Debug" } });
-        Delta(new { iot = new { level = "Warning" } });
+        Delta(new { level = "Debug" });
+        Delta(new { level = "Warning" });
 
         var lines = _log.Events
             .Where(e => e.Level == LogEventLevel.Information && e.MessageTemplate.Text.StartsWith("IoT debug-level"))
@@ -215,7 +268,7 @@ public sealed class DebugLevelFeatureTests : IDisposable
 
         sink.Connect();
 
-        sink.SingleReported["debug"]!["iot"]!["level"]!.Value<string>().Should().Be(Debug.ConsoleMinimumLogLevel.ToString());
+        sink.SingleReported["debug"]!["level"]!.Value<string>().Should().Be(Debug.ConsoleMinimumLogLevel.ToString());
         controller.Dispose();
     }
 
@@ -240,7 +293,7 @@ public sealed class DebugLevelFeatureTests : IDisposable
         controller.AddFeaturesForDevice(_iot);
         sink.Connect();
 
-        sink.ReceiveShadow("get/accepted", new { state = new { reported = new { debug = new { iot = new { level = "Debug" } } } } });
+        sink.ReceiveShadow("get/accepted", new { state = new { reported = new { debug = new { level = "Debug" } } } });
 
         controller.Features.Should().BeEmpty();
         ShouldEqual(sink.SingleReported, """{"debug":null}""");
