@@ -85,6 +85,11 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     /// </summary>
     public IotEndpoint Endpoint { get; private set; }
 
+    /// <summary>
+    /// What the connection goes to, for log lines and console answers: the endpoint's description.
+    /// </summary>
+    public string TargetDescription => Endpoint?.Description ?? "no endpoint";
+
     /// <param name="log">Owner of the log lines, the <c>iotpush</c> device.</param>
     /// <param name="config">The device config.</param>
     /// <param name="fileFolder">The program's file folder, for a relative core CA file.</param>

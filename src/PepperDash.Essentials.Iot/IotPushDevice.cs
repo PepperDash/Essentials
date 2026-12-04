@@ -20,9 +20,9 @@ namespace PepperDash.Essentials.Iot;
 /// With <c>enabled</c> false the device does nothing: no secret is read, nothing connects and no feature is created
 /// for any device, whatever the rest of the config holds. Each device is reported by every feature in
 /// <c>features</c> it qualifies for, unless its own <c>iot.enabled</c> is false.
-/// The device certificate, its key and the optional root CA are read only from the encrypted secret store
-/// (<see cref="IotCredentials"/>), at program start and by the <c>iotreload</c> console command. When the certificate
-/// or key is missing nothing connects.
+/// The private key is read only from the encrypted secret store; the device certificate and the optional root CA from
+/// their files in the program's <c>iot</c> folder first, then the store (<see cref="IotCredentials"/>), at program
+/// start and by the <c>iotreload</c> console command. When the certificate or key is missing nothing connects.
 /// </remarks>
 [Description("Connects Essentials to AWS IoT, directly or through a site Greengrass core, and reports devices through the features switched on")]
 [ConfigSnippet(@"{
@@ -45,6 +45,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     private readonly IotMqttConnection _connection;
     private readonly IotFeatureController _features;
     private readonly Func<string, string> _readSecret;
+    private readonly Func<string> _fileFolder;
     private readonly bool _enabled;
     private readonly IotPushConfig _config;
     private volatile bool _programStopping;
@@ -53,6 +54,11 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     /// Whether the last read of the secret store gave a certificate and key that can be used. For <c>iotstatus</c>.
     /// </summary>
     private volatile bool _credentialsLoaded;
+
+    /// <summary>
+    /// The credentials last read, for where each came from in <c>iotstatus</c>. Null when they could not be used.
+    /// </summary>
+    private volatile IotCredentials _credentials;
 
     /// <summary>
     /// The processor's AWS IoT thing name; also the MQTT client ID.
@@ -101,11 +107,12 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
         : base(key, name)
     {
         _readSecret = readSecret ?? throw new ArgumentNullException(nameof(readSecret));
+        _fileFolder = fileFolder ?? (() => null);
         config ??= new IotPushConfig();
         _enabled = config.Enabled;
         Enabled = _enabled;
         _config = config;
-        _connection = new IotMqttConnection(this, config, fileFolder, createClient, delay);
+        _connection = new IotMqttConnection(this, config, _fileFolder, createClient, delay);
         IsConnectedFeedback = new BoolFeedback("isConnected", () => _connection.IsConnected);
 
         _connection.Connected += (s, e) =>
@@ -137,7 +144,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
 
         // iotreload drops and remakes the connection: administrator only. iotstatus only reads: operator.
         IotConsole.AddCommand(s => IotConsole.Respond(Reload()), "iotreload",
-            "Re-reads the IoT certificate and key from the secret store and reconnects",
+            "Re-reads the IoT certificate, key and root CA and reconnects",
             PdCore.ConsoleAccessLevel.AccessAdministrator);
         IotConsole.AddCommand(s => IotConsole.Respond(Status()), "iotstatus",
             "Shows IoT mode, connection, endpoint, credentials, features, counters",
@@ -171,13 +178,16 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
             return false;
         }
 
-        var credentials = IotCredentials.Read(_readSecret, out problems);
+        var folder = IotCredentials.CertificateFolder(_fileFolder());
+        var credentials = IotCredentials.Read(_readSecret, folder, out problems);
         _credentialsLoaded = credentials != null;
+        _credentials = credentials;
         if (credentials == null)
         {
             foreach (var problem in problems) this.LogError("IoT credentials: {problem}", problem);
-            this.LogError("IoT not connecting: the device certificate and key come only from the {store} store",
-                IotCredentials.ProviderKey);
+            this.LogError("IoT not connecting: the private key comes only from the {store} store; the device " +
+                "certificate and root CA from {folder} first, then the store", IotCredentials.ProviderKey,
+                folder ?? "the program's iot folder");
             return false;
         }
 
@@ -187,12 +197,12 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
             return false;
         }
 
-        this.LogInformation("IoT starting: thing {thing}, {endpoint}", ThingName, _connection.Endpoint.Description);
+        this.LogInformation("IoT starting: thing {thing}, {endpoint}", ThingName, _connection.TargetDescription);
         return true;
     }
 
     /// <summary>
-    /// The <c>iotreload</c> console command (administrator only): re-reads the credentials from the secret store, drops the connection and
+    /// The <c>iotreload</c> console command (administrator only): re-reads the credentials, drops the connection and
     /// connects again with them. When they cannot be used it stays disconnected. The answer never holds a secret value.
     /// </summary>
     internal string Reload()
@@ -200,13 +210,13 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
         if (_programStopping) return "IoT: the program is stopping; nothing reloaded";
         if (!_enabled) return $"IoT is off: {Key} has enabled false; nothing reloaded";
 
-        this.LogInformation("IoT reload: re-reading the certificate and key from the {store} store", IotCredentials.ProviderKey);
+        this.LogInformation("IoT reload: re-reading the certificate and key");
         _connection.Stop(StopTimeout);
 
         if (!StartConnection(out var problems))
             return "IoT: not connecting." + string.Concat(problems.Select(p => Environment.NewLine + "  " + p));
 
-        return $"IoT: certificate and key re-read from the {IotCredentials.ProviderKey} store; connecting to {_connection.Endpoint.Description}";
+        return $"IoT: certificate and key re-read ({CredentialSources()}); connecting to {_connection.TargetDescription}";
     }
 
     /// <summary>
@@ -232,7 +242,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
             + $"  Connection:  {state}{nl}"
             + $"  Endpoint:    {(holdsCredentials ? hidden : EndpointForStatus())}{nl}"
             + $"  Thing:       {(holdsCredentials ? hidden : ThingName)}{nl}"
-            + $"  Credentials: {(_credentialsLoaded ? "yes" : "no")} (certificate and key loaded from the {IotCredentials.ProviderKey} store){nl}"
+            + $"  Credentials: {(_credentialsLoaded ? "yes" : "no")} ({CredentialSources()}){nl}"
             + $"  Features:    {(features.Count == 0 ? "none" : string.Join(", ", features))}{nl}"
             + $"  Connections made:          {_connection.Connections}{nl}"
             + $"  Messages dropped:          {_connection.MessagesDropped} (not connected, or lost with the connection){nl}"
@@ -255,6 +265,23 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
         var endpoint = _connection.Endpoint;
         if (endpoint == null && _config.Validate().Count == 0) endpoint = IotEndpoint.From(_config);
         return endpoint == null ? "not set: the iotpush config cannot be used (see the log)" : $"{endpoint.Host}:{endpoint.Port}";
+    }
+
+    /// <summary>
+    /// Where the key, certificate and root CA came from, or where they are looked for when not loaded. Paths and key
+    /// names only.
+    /// </summary>
+    private string CredentialSources()
+    {
+        var credentials = _credentials;
+        if (credentials == null)
+        {
+            var folder = IotCredentials.CertificateFolder(_fileFolder()) ?? "the program's iot folder";
+            return $"key from the {IotCredentials.ProviderKey} store; certificate and root CA from {folder}, then the store";
+        }
+
+        return $"key from the {IotCredentials.ProviderKey} store; certificate from {credentials.CertificateSource}; " +
+            $"root CA from {credentials.RootCaSource}";
     }
 
     /// <summary>

@@ -9,8 +9,9 @@ using static PepperDash.Essentials.Tests.Iot.IotConnectionTest;
 namespace PepperDash.Essentials.Tests.Iot;
 
 /// <summary>
-/// The certificate, key and root CA come only from the encrypted secret store, under fixed keys. When the certificate
-/// or key is missing or unreadable, nothing connects, and no message carries a secret value.
+/// The key comes only from the encrypted secret store; the certificate and root CA from their files in the program's
+/// iot folder first, then the store, under fixed names. When the certificate or key is missing or unreadable, nothing
+/// connects, and no message carries a secret value.
 /// </summary>
 public class IotCredentialsTests
 {
@@ -82,6 +83,124 @@ public class IotCredentialsTests
         credentials.Should().BeNull();
         problems.Should().HaveCount(2);
         problems.Should().OnlyContain(p => !p.Contains("BEGIN") && !p.Contains(KeyLine) && !p.Contains(CertLine));
+    }
+
+    [Fact]
+    public void TheFileNamesAreFixed_InTheProgramsIotFolder()
+    {
+        IotCredentials.FolderName.Should().Be("iot");
+        IotCredentials.CertificateFile.Should().Be("device.pem.crt");
+        IotCredentials.RootCaFile.Should().Be("AmazonRootCA1.pem");
+        IotCredentials.CertificateFolder("/user/program1/").Should().Be(Path.Combine("/user/program1/", "iot"));
+        IotCredentials.CertificateFolder(null!).Should().BeNull();
+    }
+
+    /// <summary>
+    /// The store holds a matching certificate and key; the folder holds a certificate for another key. The pair is
+    /// refused naming the file: the file was used, the store's certificate was not read.
+    /// </summary>
+    [Fact]
+    public void TheFiles_AreReadBeforeTheStore()
+    {
+        using var folder = new TempFolder();
+        var (otherCert, _) = MakeCertificate("device from file");
+        var certPath = folder.Write("device.pem.crt", otherCert);
+        folder.Write("AmazonRootCA1.pem", CaPem);
+        var store = new Secrets(rootCa: CaPem);
+
+        var credentials = IotCredentials.Read(store.Read, folder.Path, out var problems);
+
+        credentials.Should().BeNull();
+        problems.Should().ContainSingle().Which.Should().StartWith($"{certPath} and iot.device.key:");
+        store.Reads.Should().Equal("iot.device.key");
+    }
+
+    [Fact]
+    public void FilesThatMatchTheStoredKey_AreUsed_AndTheirPathsAreTheSources()
+    {
+        using var folder = new TempFolder();
+        var certPath = folder.Write("device.pem.crt", CertificatePem);
+        var rootPath = folder.Write("AmazonRootCA1.pem", CaPem);
+        var store = new Secrets();
+        store.Values.Remove("iot.device.cert");
+
+        var credentials = IotCredentials.Read(store.Read, folder.Path, out var problems);
+
+        problems.Should().BeEmpty();
+        credentials!.CertificatePem.Should().Be(CertificatePem);
+        credentials.RootCaPem.Should().Be(CaPem);
+        credentials.CertificateSource.Should().Be(certPath);
+        credentials.RootCaSource.Should().Be(rootPath);
+        store.Reads.Should().Equal("iot.device.key");
+    }
+
+    [Fact]
+    public void WithNoFiles_TheStoreIsUsed()
+    {
+        using var folder = new TempFolder();
+        var store = new Secrets(rootCa: CaPem);
+
+        var credentials = IotCredentials.Read(store.Read, folder.Path, out var problems);
+
+        problems.Should().BeEmpty();
+        credentials!.CertificateSource.Should().Be("the CrestronSecureSecrets store");
+        credentials.RootCaSource.Should().Be("the CrestronSecureSecrets store");
+        store.Reads.Should().Equal("iot.device.cert", "iot.device.key", "iot.rootca");
+    }
+
+    [Fact]
+    public void WithNoRootCaAnywhere_TheSourceIsTheTrustStore()
+    {
+        using var folder = new TempFolder();
+
+        var credentials = IotCredentials.Read(new Secrets().Read, folder.Path, out _);
+
+        credentials!.RootCaPem.Should().BeNull();
+        credentials.RootCaSource.Should().Be("the processor's trust store");
+    }
+
+    [Fact]
+    public void AKeyFileInTheFolder_IsNeverRead()
+    {
+        using var folder = new TempFolder();
+        folder.Write("device.pem.crt", CertificatePem);
+        folder.Write("private.pem.key", PrivateKeyPem);
+        folder.Write("iot.device.key", PrivateKeyPem);
+        var store = new Secrets();
+        store.Values.Remove("iot.device.key");
+
+        var credentials = IotCredentials.Read(store.Read, folder.Path, out var problems);
+
+        credentials.Should().BeNull();
+        problems.Should().ContainSingle().Which.Should().StartWith("iot.device.key is not in the CrestronSecureSecrets store");
+    }
+
+    [Fact]
+    public void AnEmptyFile_IsAProblem_AndTheStoreIsNotUsedInItsPlace()
+    {
+        using var folder = new TempFolder();
+        var certPath = folder.Write("device.pem.crt", "  ");
+        var store = new Secrets();
+
+        var credentials = IotCredentials.Read(store.Read, folder.Path, out var problems);
+
+        credentials.Should().BeNull();
+        problems.Should().ContainSingle().Which.Should().Be($"{certPath} is empty");
+        store.Reads.Should().NotContain("iot.device.cert");
+    }
+
+    [Fact]
+    public void AMissingCertificate_NamesTheFileAndTheKey()
+    {
+        using var folder = new TempFolder();
+        var store = new Secrets();
+        store.Values.Remove("iot.device.cert");
+
+        IotCredentials.Read(store.Read, folder.Path, out var problems);
+
+        problems.Should().ContainSingle().Which.Should().Be(
+            $"iot.device.cert is not in the CrestronSecureSecrets store and there is no {Path.Combine(folder.Path, "device.pem.crt")}: " +
+            "load it with essentials-devtools, then run iotreload");
     }
 
     [Fact]
@@ -195,7 +314,8 @@ public class IotReloadTests : IDisposable
         WaitUntil(() => _broker.Clients.Count == 2 && _device.IsConnected, "reconnect");
         first.DisconnectCalled.Should().BeTrue();
         _broker.Attempts.Last().ClientCertificate.Subject.Should().Be("CN=device renewed");
-        answer.Should().StartWith("IoT: certificate and key re-read from the CrestronSecureSecrets store");
+        answer.Should().StartWith("IoT: certificate and key re-read (key from the CrestronSecureSecrets store; " +
+            "certificate from the CrestronSecureSecrets store");
         answer.Should().NotContain("BEGIN");
     }
 
@@ -304,6 +424,22 @@ public class IotStatusTests : IDisposable
 
         var status = device.Status();
         status.Should().Contain("Credentials: no ").And.NotContain("BEGIN").And.NotContain(CertificatePem.Split('\n')[1]);
+    }
+
+    [Fact]
+    public void ShowsWhereTheCertificateAndRootCaCameFrom()
+    {
+        using var folder = new TempFolder();
+        var certPath = folder.Write(Path.Combine("iot", "device.pem.crt"), CertificatePem);
+        var device = new IotPushDevice("iot", "AWS IoT", Direct(), () => folder.Path, _broker.Create,
+            (d, t) => Task.CompletedTask, new Secrets(rootCa: CaPem).Read);
+        _devices.Add(device);
+        _broker.Succeed();
+
+        device.StartConnection().Should().BeTrue();
+
+        device.Status().Should().Contain($"Credentials: yes (key from the CrestronSecureSecrets store; certificate from {certPath}; " +
+            "root CA from the CrestronSecureSecrets store)");
     }
 
     [Fact]
