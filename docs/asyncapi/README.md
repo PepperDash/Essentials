@@ -2,7 +2,7 @@
 
 The contract between a processor running PepperDash Essentials v3 and Portal, over MQTT (direct to AWS IoT Core or
 through a site Greengrass core). The implementation is `src/PepperDash.Essentials.Iot`. **Decided items only:** the
-conventions plus each feature once its message shape is agreed. Jira EWP-8319. **Draft 0.3.0; becomes 1.0.0 when
+conventions plus each feature once its message shape is agreed. Jira EWP-8319. **Draft 0.4.0; becomes 1.0.0 when
 approved.**
 
 | File | What |
@@ -62,6 +62,7 @@ processor's trust store is used. `iotstatus` shows the mode, the endpoint in use
     "properties": {
         "enabled": true,
         "features": [ "comm-status" ],
+        "commStatusDevices": [ "display-1", "codec-1" ],
         "thingName": "<env>-ggv2-<companyId>-<deviceId>",
         "mode": "direct",
         "endpoint": "<prefix>-ats.iot.<region>.amazonaws.com"
@@ -86,6 +87,7 @@ must have connectivity info, and the thing's IoT policy must allow `greengrass:D
     "properties": {
         "enabled": true,
         "features": [ "comm-status" ],
+        "commStatusDevices": [ "display-1", "codec-1" ],
         "thingName": "<env>-ggv2-<companyId>-<deviceId>",
         "mode": "discovery",
         "region": "us-east-1"
@@ -107,6 +109,7 @@ Use `discovery` wherever the processor can reach the internet.
     "properties": {
         "enabled": true,
         "features": [ "comm-status" ],
+        "commStatusDevices": [ "display-1", "codec-1" ],
         "thingName": "<env>-ggv2-<companyId>-<deviceId>",
         "mode": "core",
         "coreHost": "core.example.com",
@@ -116,24 +119,33 @@ Use `discovery` wherever the processor can reach the internet.
 }
 ```
 
+## Which devices comm-status reports
+
+`comm-status` reports only the devices listed in the `iotpush` device's `commStatusDevices`, by Essentials device
+key, in order: the first under `devices.d1` of the `essentials-push` shadow, the second under `devices.d2`, up to
+`devices.d16`. Each entry's `key` field names the device in the slot. Fixed slots mean every processor writes the same
+paths, so Portal can define one property per path. A device not listed is not reported. Each of these is logged as a
+warning once all devices are loaded, and the slot stays empty: a listed key with no device, a listed device that has
+neither a communication monitor nor `IOnline`, a listed device with `iot.enabled` false, a key listed twice (only its
+first slot is written). Keys past the sixteenth are ignored, with a warning.
+
 ## Bench demo: set the debug level from the AWS console
 
 🧪 Not tested on a bench yet.
 
 1. On the processor, add `debug-level` to the `iotpush` device's `features` list and load the config. At connect the
-   processor reports its level under `reported.debug.<iotpushKey>` of the `essentials-push` shadow (`<iotpushKey>` is
-   the `iotpush` device's key, for example `iot`). Check it in the AWS IoT console: the thing, then **Device
-   Shadows**, then `essentials-push`.
+   processor reports its level at `reported.debug.level` of the `essentials-push` shadow. Check it in the AWS IoT
+   console: the thing, then **Device Shadows**, then `essentials-push`.
 2. In the AWS IoT console's **MQTT test client**, publish to
    `$aws/things/<thingName>/shadow/name/essentials-push/update`:
 
    ```
-   {"state":{"desired":{"debug":{"<iotpushKey>":{"level":"Debug"}}}}}
+   {"state":{"desired":{"debug":{"level":"Debug"}}}}
    ```
 
    The name must be exactly one of `Verbose`, `Debug`, `Information`, `Warning`, `Error`, `Fatal`.
 3. The processor logs `IoT debug-level: the cloud changes the console debug level from Information to Debug`, the
-   console shows debug lines, and `reported.debug.<iotpushKey>.level` becomes `Debug`, so the shadow's delta clears.
+   console shows debug lines, and `reported.debug.level` becomes `Debug`, so the shadow's delta clears.
    `iotstatus` counts it under "Desired applied". A wrong name is logged and counted under "Desired rejected".
 4. To end the demo, publish the same with `"Information"`, then remove the desired value with
    `{"state":{"desired":{"debug":null}}}`. Left at Debug or Verbose, the console goes back to Information on its own

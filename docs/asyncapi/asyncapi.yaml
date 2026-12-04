@@ -2,7 +2,7 @@ asyncapi: 3.0.0
 id: urn:pepperdash:portal:essentials-iot-mqtt-api
 info:
   title: Essentials IoT MQTT API
-  version: 0.3.0
+  version: 0.4.0
   description: |
     MQTT contract between a Crestron processor running PepperDash Essentials v3 and Portal, direct to AWS IoT Core or
     through a site Greengrass core. Written from the processor's point of view: `send` = Essentials publishes,
@@ -18,10 +18,10 @@ info:
     | Ports | Direct to AWS IoT Core: 443 only, ALPN `x-amzn-mqtt-ca`. Discovery API: 443, ALPN `x-amzn-http-ca`, mutual TLS with the device certificate. Site core broker: in `discovery` mode the port the core's connectivity info gives; in `core` mode 443 (default) or 8883, the two ports a Greengrass broker listens on, and any other `corePort` is a config error and nothing connects. |
     | Credentials | The private key comes only from the processor's encrypted secret store. The device certificate and the optional root CA are read from `device.pem.crt` and `AmazonRootCA1.pem` in the program's `iot` folder (`/user/program{slot}/iot/`) when there, else from the store. A `certificate`, `privateKey` or `rootCa` property, or any value that looks like PEM, in the `iotpush` config is a config error: it is logged by property name (never the value) and nothing connects until it is removed. The thing's IoT policy must allow `greengrass:Discover` for `discovery` mode. |
     | MQTT version | 3.1.1 (the core broker). TLS 1.2 with the device certificate. `cleanSession` false, keep-alive 60 s. MQTT 5 features are not used. |
-    | Features | The processor switches features on by key in the `iotpush` device's `features` list (`comm-status`, `rating`, `debug-level`). A device is reported by every switched-on feature it qualifies for, unless its own `iot.enabled` is false. With the `iotpush` device's `enabled` false nothing connects and nothing is sent; cloud data is left as it is. |
-    | State | Named shadows from a fixed list (only `essentials-push` so far). Each state or desired feature owns one section of one shadow: `reported.{section}.{key}` and `desired.{section}.{key}`, where `{key}` is the Essentials device key. Collections are objects keyed by id (an update merges objects and replaces arrays). `null` deletes a key. Updates are partial: only what changed. Every full report carries `reported.schemaVersion`. |
-    | Desired | Portal writes `desired.{section}.{key}` (one field or many). The processor reads it from the `get` reply at connect and from each `update/delta`, applies it if valid, then reports what it now holds under `reported.{section}.{key}`, so the delta clears. Invalid or unknown entries are logged and ignored. The processor never writes `desired`. |
-    | At every connect | For each shadow in use, the processor subscribes to `update/delta`, `get/accepted`, `get/rejected`, `update/accepted` and `update/rejected`; sends every entry in full (with `schemaVersion`); then publishes an empty `get`. From the `get/accepted` reply it applies `desired`, deletes (with `null`) entries in its own sections that it no longer reports, and deletes the whole section of any state or desired feature the processor has switched off. `get/rejected` with code 404 means the shadow has no document yet. |
+    | Features | The processor switches features on by key in the `iotpush` device's `features` list (`comm-status`, `rating`, `debug-level`). A device is reported by every switched-on feature it qualifies for, unless its own `iot.enabled` is false; `comm-status` reports only the devices the `iotpush` device's `commStatusDevices` lists. With the `iotpush` device's `enabled` false nothing connects and nothing is sent; cloud data is left as it is. |
+    | State | Named shadows from a fixed list (only `essentials-push` so far). Each state or desired feature owns one section of one shadow: `reported.{section}.{key}` and `desired.{section}.{key}`, or the whole section `reported.{section}` for a feature with one entry per program (`debug`). Every path is fixed, the same on every processor, so Portal can define one property per path: `{key}` is a numbered slot (`devices.d1` to `devices.d16`, by position in `commStatusDevices`), never a key that changes per processor. Collections are objects keyed by id (an update merges objects and replaces arrays). `null` deletes a key. Updates are partial: only what changed. Every full report carries `reported.schemaVersion`. |
+    | Desired | Portal writes `desired.{section}.{key}` or, for a one-entry section, `desired.{section}` (one field or many). The processor reads it from the `get` reply at connect and from each `update/delta`, applies it if valid, then reports what it now holds at the same path under `reported`, so the delta clears. Invalid or unknown entries are logged and ignored. The processor never writes `desired`. |
+    | At every connect | For each shadow in use, the processor subscribes to `update/delta`, `get/accepted`, `get/rejected`, `update/accepted` and `update/rejected`; sends every entry in full (with `schemaVersion`); then publishes an empty `get`. From the `get/accepted` reply it applies `desired`, deletes (with `null`) entries in its own sections that it no longer reports and fields of its entries that the entry no longer has (such as what a slot's earlier device left), and deletes the whole section of any state or desired feature the processor has switched off. `get/rejected` with code 404 means the shadow has no document yet. |
     | Events and commands | `essentials/v1/{thingName}/evt/{feature}/{event}` and `.../cmd/{feature}/{command}`; replies on `.../accepted` and `.../rejected` with `correlationId` = the request's `messageId`. Every one carries the envelope (`schemas/envelope.json`). Events are sent once and not queued while the processor is offline (dropped, logged and counted). No command is defined yet. |
     | Timestamps | Every timestamp Essentials creates is UTC, ISO 8601 with `Z`, formatted with the invariant culture (the processor's culture cannot change it): the envelope `timestamp` with milliseconds (`2026-12-02T15:04:05.678Z`), state and event data (`since`, `receivedAt`) in whole seconds (`2026-12-02T15:04:05Z`). Values a device reports about itself are passed through as the device gave them. |
     | Versioning | `schemaVersion` `major.minor` in every payload. Minor = additive, receivers ignore unknown fields (no schema uses `additionalProperties: false`). Major = new topic version `essentials/v2/...` or new shadow name. |
@@ -33,9 +33,9 @@ info:
 
     | Feature key | Kind | Where | Since |
     |---|---|---|---|
-    | `comm-status` | state | shadow `essentials-push`, section `devices`, one entry per device | 0.1.0 |
+    | `comm-status` | state | shadow `essentials-push`, section `devices`, slots `d1` to `d16` for the devices `commStatusDevices` lists | 0.1.0; slots and `key` in 0.4.0 (before: keyed by device key) |
     | `rating` | event | `essentials/v1/{thingName}/evt/rating/feedback-received` | 0.2.0; `deviceName` added in 0.3.0 |
-    | `debug-level` | desired | shadow `essentials-push`, section `debug`, one entry keyed by the `iotpush` device key | 0.3.0 |
+    | `debug-level` | desired | shadow `essentials-push`, the fixed path `debug.level` | 0.3.0; fixed path in 0.4.0 (before: `debug.{iotpushKey}.level`) |
   tags:
     - name: shadow
       description: State kept in a named shadow.
@@ -110,7 +110,7 @@ channels:
   pushShadowUpdateDelta:
     address: $aws/things/{thingName}/shadow/name/essentials-push/update/delta
     title: essentials-push delta
-    description: AWS sends the fields of `desired` that differ from `reported`, under `state`, as `{section}.{key}.{field}`. The processor hands each entry to the desired feature that owns the section, then reports what it applied.
+    description: AWS sends the fields of `desired` that differ from `reported`, under `state`, as `{section}.{key}.{field}` (or `{section}.{field}` for a one-entry section such as `debug`). The processor hands each entry to the desired feature that owns the section, then reports what it applied.
     parameters:
       thingName: { $ref: '#/components/parameters/thingName' }
     messages:
@@ -202,7 +202,7 @@ components:
     pushReported:
       name: pushReported
       title: essentials-push reported
-      summary: '`devices`: comm status and identity per device, keyed by Essentials device key. `debug`: the program''s console debug level, keyed by the iotpush device key.'
+      summary: '`devices`: comm status and identity per listed device, in slots `d1` to `d16`. `debug`: the program''s console debug level at `debug.level`.'
       contentType: application/json
       payload:
         type: object
@@ -224,7 +224,8 @@ components:
               reported:
                 schemaVersion: '1.0'
                 devices:
-                  display-1:
+                  d1:
+                    key: display-1
                     name: Main Display
                     type: samsungmdc
                     status: ok
@@ -235,16 +236,14 @@ components:
                       hostName: display-1
                       ipAddress: 192.0.2.21
                 debug:
-                  iot:
-                    level: Information
+                  level: Information
         - name: debugLevelApplied
           summary: After Portal set the level to Debug.
           payload:
             state:
               reported:
                 debug:
-                  iot:
-                    level: Debug
+                  level: Debug
         - name: featureSwitchedOff
           summary: At connect, after comm-status was taken out of iotpush.features and the cloud copy still had its section.
           payload:
@@ -254,7 +253,7 @@ components:
     pushDelta:
       name: pushDelta
       title: essentials-push delta
-      summary: The fields of desired that differ from reported, by section and key.
+      summary: The fields of desired that differ from reported, by section (and key, in a section with one entry per key).
       contentType: application/json
       payload:
         type: object
@@ -266,12 +265,11 @@ components:
           timestamp: { type: integer }
       examples:
         - name: setDebugLevel
-          summary: Portal wrote desired.debug.iot.level = Debug.
+          summary: Portal wrote desired.debug.level = Debug.
           payload:
             state:
               debug:
-                iot:
-                  level: Debug
+                level: Debug
             version: 12
             timestamp: 1796223845
     ratingFeedbackReceived:

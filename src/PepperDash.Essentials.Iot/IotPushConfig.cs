@@ -62,7 +62,8 @@ public class IotPushConfig
 
     /// <summary>
     /// The features this processor reports, by feature key. Every device that qualifies for a listed feature is
-    /// reported by it, unless the device sets <c>iot.enabled</c> to false. An unknown key is logged and ignored.
+    /// reported by it, unless the device sets <c>iot.enabled</c> to false; <c>comm-status</c> reports only the devices
+    /// <see cref="CommStatusDevices"/> lists. An unknown key is logged and ignored.
     /// </summary>
     [JsonProperty("features")]
     public List<string> Features { get; set; } = new List<string>();

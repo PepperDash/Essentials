@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "essentials-push shadow: debug (feature debug-level)",
-  "description": "The program's console debug level, in the `debug` section of the `essentials-push` shadow: the same shape in `desired` (Portal writes it) and `reported` (the processor writes it). Feature `debug-level`, a desired feature. The debug level belongs to the program, and the `iotpush` device is the program's one IoT device, so the section has one entry, keyed by the `iotpush` device's key (e.g. `iot`); Portal learns the key from `reported.debug` after the first connect. Portal writes `desired.debug.{iotpushKey}.level`; the processor accepts only the six Essentials debug levels by exact name (the levels `appdebug` takes, PepperDash.Core `Debug`), sets the console level as `appdebug` does, logs the change, and reports the level it now has, so the delta clears. A name in another case, a number or anything else is refused and logged; nothing changes. As with `appdebug`, the level is kept after a restart, and a level more verbose than Information goes back to Information after the console timeout (120 minutes by default). When the processor switches debug-level off, the `reported.debug` section is deleted at the next connect. Source: src/PepperDash.Essentials.Iot/Features/DebugLevelFeature.cs. Feature key and section are provisional.",
+  "description": "The program's console debug level, in the `debug` section of the `essentials-push` shadow: the same shape in `desired` (Portal writes it) and `reported` (the processor writes it). Feature `debug-level`, a desired feature. The debug level belongs to the program, and the `iotpush` device is the program's one IoT device, so the section is one fixed entry: the level is always at `debug.level`, on every processor. Portal writes `desired.debug.level`; the processor accepts only the six Essentials debug levels by exact name (the levels `appdebug` takes, PepperDash.Core `Debug`), sets the console level as `appdebug` does, logs the change, and reports the level it now has at `reported.debug.level`, so the delta clears. A name in another case, a number or anything else is refused and logged; nothing changes. Unknown fields in `desired.debug` are ignored. As with `appdebug`, the level is kept after a restart, and a level more verbose than Information goes back to Information after the console timeout (120 minutes by default). At every connect, any other field in `reported.debug` (such as an entry keyed by the `iotpush` device key, the shape before 0.4.0) is deleted with `null`. When the processor switches debug-level off, the `reported.debug` section is deleted at the next connect. Source: src/PepperDash.Essentials.Iot/Features/DebugLevelFeature.cs. Feature key and section are provisional.",
   "type": "object",
   "properties": {
     "debug": {
@@ -9,28 +9,19 @@
         "object",
         "null"
       ],
-      "description": "One entry, keyed by the `iotpush` device key. `null` deletes the section.",
-      "propertyNames": {
-        "$ref": "./common.json#/$defs/essentialsKey"
-      },
-      "additionalProperties": {
-        "type": [
-          "object",
-          "null"
-        ],
-        "properties": {
-          "level": {
-            "type": "string",
-            "enum": [
-              "Verbose",
-              "Debug",
-              "Information",
-              "Warning",
-              "Error",
-              "Fatal"
-            ],
-            "description": "The console debug level, most verbose first: Verbose, Debug, Information (the default), Warning, Error, Fatal. Exactly these names."
-          }
+      "description": "The program's debug settings. `null` deletes the section.",
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": [
+            "Verbose",
+            "Debug",
+            "Information",
+            "Warning",
+            "Error",
+            "Fatal"
+          ],
+          "description": "The console debug level, most verbose first: Verbose, Debug, Information (the default), Warning, Error, Fatal. Exactly these names."
         }
       }
     }
@@ -38,16 +29,12 @@
   "examples": [
     {
       "debug": {
-        "iot": {
-          "level": "Debug"
-        }
+        "level": "Debug"
       }
     },
     {
       "debug": {
-        "iot": {
-          "level": "Information"
-        }
+        "level": "Information"
       }
     },
     {

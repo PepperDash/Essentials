@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "essentials-push shadow (reported): devices (feature comm-status)",
-  "description": "Communication status and identity of every device the processor reports, in the `devices` section of the `essentials-push` shadow. Feature `comm-status`, for any device with `ICommunicationMonitor` or `IOnline`. Keyed by Essentials device key; objects merge on update, so an update carries only the devices and fields that changed. At every connect each entry is sent in full; an entry the processor no longer reports (a device removed from the config or dropped from IoT) is sent as `null`, and when the processor switches comm-status off the whole section is sent as `null`. A complete entry has `name` and `status`. In a partial update a field that is gone (for example a `message` that became blank) is sent as `null`; the field types here describe the document, not those deletions. Source: src/PepperDash.Essentials.Iot/Features/CommStatusFeature.cs; `ICommunicationMonitor` and `IStatusMonitor` / `MonitorStatus` (src/PepperDash.Essentials.Core/Monitoring/Interfaces.cs), `IOnline` (src/PepperDash.Essentials.Core/Devices/IOnline.cs), `IDeviceInfoProvider` / `DeviceInfo` (src/PepperDash.Essentials.Core/Device Info/DeviceInfo.cs). Portal: devices and status under the processor, via the shadow-changes pipeline; serial or MAC kept for later matching.",
+  "description": "Communication status and identity of the devices the processor reports, in the `devices` section of the `essentials-push` shadow. Feature `comm-status`. Only the devices the `iotpush` config's `commStatusDevices` lists, in order, each with `ICommunicationMonitor` or `IOnline`: the first in slot `d1`, the second in `d2`, up to `d16` (16 is the limit). Fixed slots instead of device keys, so every processor writes the same paths and Portal can define one property per path (as for numbered channels, `channels.ch16.name`); each entry's `key` says which device holds the slot. A listed key that names no device, or a device that does not qualify or is dropped from IoT, leaves its slot absent; keys past the sixteenth are ignored; a key listed twice holds only its first slot. Each of these is logged as a warning on the processor. Objects merge on update, so an update carries only the slots and fields that changed. At every connect each entry is sent in full; a slot no device holds any more is sent as `null`, a field a slot's earlier device left that its device now lacks is sent as `null`, and when the processor switches comm-status off the whole section is sent as `null`. A complete entry has `key`, `name` and `status`. In a partial update a field that is gone (for example a `message` that became blank) is sent as `null`; the field types here describe the document, not those deletions. Source: src/PepperDash.Essentials.Iot/Features/CommStatusFeature.cs; `ICommunicationMonitor` and `IStatusMonitor` / `MonitorStatus` (src/PepperDash.Essentials.Core/Monitoring/Interfaces.cs), `IOnline` (src/PepperDash.Essentials.Core/Devices/IOnline.cs), `IDeviceInfoProvider` / `DeviceInfo` (src/PepperDash.Essentials.Core/Device Info/DeviceInfo.cs). Portal: devices and status under the processor, via the shadow-changes pipeline; serial or MAC kept for later matching.",
   "type": "object",
   "properties": {
     "schemaVersion": {
@@ -12,9 +12,9 @@
         "object",
         "null"
       ],
-      "description": "One entry per reporting device, keyed by Essentials device key. `null` deletes the whole section (the feature was switched off).",
+      "description": "One entry per slot, `d1` to `d16`, by the device's position in `commStatusDevices`. `null` deletes the whole section (the feature was switched off).",
       "propertyNames": {
-        "$ref": "./common.json#/$defs/essentialsKey"
+        "pattern": "^d([1-9]|1[0-6])$"
       },
       "additionalProperties": {
         "type": [
@@ -22,6 +22,10 @@
           "null"
         ],
         "properties": {
+          "key": {
+            "$ref": "./common.json#/$defs/essentialsKey",
+            "description": "The key of the device in this slot, as the Essentials config has it."
+          },
           "name": {
             "type": "string",
             "description": "The device's `Name` in Essentials."
@@ -65,7 +69,8 @@
     {
       "schemaVersion": "1.0",
       "devices": {
-        "display-1": {
+        "d1": {
+          "key": "display-1",
           "name": "Main Display",
           "type": "samsungmdc",
           "status": "ok",
@@ -80,7 +85,8 @@
             "firmwareVersion": "T-KTM2DEUC-1020.3"
           }
         },
-        "codec-1": {
+        "d2": {
+          "key": "codec-1",
           "name": "Room Codec",
           "type": "ciscoroomos",
           "status": "error",
@@ -92,12 +98,12 @@
     },
     {
       "devices": {
-        "codec-1": {
+        "d2": {
           "status": "ok",
           "online": true,
           "since": "2026-11-06T14:05:00Z"
         },
-        "display-2": null
+        "d3": null
       }
     },
     {

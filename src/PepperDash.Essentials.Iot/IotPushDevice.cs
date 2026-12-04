@@ -15,7 +15,8 @@ namespace PepperDash.Essentials.Iot;
 /// Core (<c>direct</c>) or through the site Greengrass core, found with Greengrass discovery (<c>discovery</c>) or at a
 /// fixed address with a CA file (<c>core</c>, bench and fallback only). MQTT 3.1.1, TLS 1.2 with the device
 /// certificate, client ID = thing name, QoS 1, reconnects with backoff. Devices are reported through the features the
-/// processor switches on that they qualify for; nothing else can publish.
+/// processor switches on that they qualify for (for <c>comm-status</c>, only the devices <c>commStatusDevices</c>
+/// lists); nothing else can publish.
 /// </summary>
 /// <remarks>
 /// With <c>enabled</c> false the device does nothing: no secret is read, nothing connects and no feature is created
