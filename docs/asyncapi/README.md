@@ -41,6 +41,81 @@ Then open `out/index.html`. Keep `out/` out of git. The VS Code "AsyncAPI Previe
 - Additive change: bump `schemaVersion` minor in the schema's example and description. Breaking change: bump major and
   move to `essentials/v2/...` or a new shadow name. See "Versioning" in the spec.
 
+## The iotpush connection
+
+The `iotpush` device's `mode` says where the processor connects. Every mode uses the thing name as the MQTT client
+ID. The private key comes only from the encrypted secret store (`iot.device.key`). The device certificate and the
+optional Amazon root CA are read from `device.pem.crt` and `AmazonRootCA1.pem` in the program's `iot` folder
+(`/user/program<slot>/iot/`) when there, else from the store (`iot.device.cert`, `iot.rootca`). With no root CA the
+processor's trust store is used. `iotstatus` shows the mode, the endpoint in use and where each certificate came from.
+
+🧪 Not tested on a bench yet: `discovery` mode and the certificate files.
+
+**Direct to AWS IoT Core**, no core. Port 443 with ALPN `x-amzn-mqtt-ca`.
+
+```json
+{
+    "key": "iot",
+    "name": "AWS IoT",
+    "type": "iotpush",
+    "group": "iot",
+    "properties": {
+        "enabled": true,
+        "features": [ "comm-status" ],
+        "thingName": "<env>-ggv2-<companyId>-<deviceId>",
+        "mode": "direct",
+        "endpoint": "<prefix>-ats.iot.<region>.amazonaws.com"
+    }
+}
+```
+
+**Through the site core, with discovery.** The normal setting for a processor with a core. At program start and
+`iotreload` the processor asks `greengrass-ats.iot.<region>.amazonaws.com` (port 443, ALPN `x-amzn-http-ca`) for its
+core's broker endpoints and CA(s), then tries the endpoints in order. When no endpoint accepts the connection (for
+example after the core's CA changed), it asks again at once and tries what it gets; when that fails too it retries
+with the usual backoff (5 s doubling to 60 s). `iotstatus` shows when discovery last ran and what it gave. The
+processor needs internet access to reach the discovery API, the thing must be a client device of the core, the core
+must have connectivity info, and the thing's IoT policy must allow `greengrass:Discover`.
+
+```json
+{
+    "key": "iot",
+    "name": "AWS IoT",
+    "type": "iotpush",
+    "group": "iot",
+    "properties": {
+        "enabled": true,
+        "features": [ "comm-status" ],
+        "thingName": "<env>-ggv2-<companyId>-<deviceId>",
+        "mode": "discovery",
+        "region": "us-east-1"
+    }
+}
+```
+
+**Through the site core at a fixed address: bench and fallback only.** The core's host, port (443 or 8883) and the
+PEM file of the CA that signed its broker certificate (relative to the program folder unless rooted) come from
+config. Nothing recovers on its own when the core's CA changes: the new CA must be copied to `coreCaFile` by hand.
+Use `discovery` wherever the processor can reach the internet.
+
+```json
+{
+    "key": "iot",
+    "name": "AWS IoT",
+    "type": "iotpush",
+    "group": "iot",
+    "properties": {
+        "enabled": true,
+        "features": [ "comm-status" ],
+        "thingName": "<env>-ggv2-<companyId>-<deviceId>",
+        "mode": "core",
+        "coreHost": "core.example.com",
+        "corePort": 8883,
+        "coreCaFile": "iot/core-ca.pem"
+    }
+}
+```
+
 ## Bench demo: set the debug level from the AWS console
 
 🧪 Not tested on a bench yet.
