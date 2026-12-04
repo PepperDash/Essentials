@@ -133,12 +133,75 @@ public class IotPushConfigTests
     }
 
     [Fact]
-    public void Unknown_mode_is_refused()
+    public void Unknown_mode_is_refused_naming_the_three_modes()
     {
         var config = Direct();
-        config.Mode = "discovery";
+        config.Mode = "not-a-mode";
 
-        config.Validate().Should().ContainSingle(p => p == "mode 'discovery' is not 'direct' or 'core'");
+        config.Validate().Should().ContainSingle(p => p == "mode 'not-a-mode' is not 'direct', 'discovery' or 'core'");
+        config.ModeName.Should().BeNull();
+    }
+
+    [Fact]
+    public void Parses_a_discovery_config()
+    {
+        var config = JObject.Parse($@"{{
+            ""thingName"": ""{ThingName}"",
+            ""mode"": ""Discovery"",
+            ""region"": ""us-east-1""
+        }}").ToObject<IotPushConfig>()!;
+
+        config.IsDiscoveryMode.Should().BeTrue();
+        config.IsDirectMode.Should().BeFalse();
+        config.IsCoreMode.Should().BeFalse();
+        config.ModeName.Should().Be("discovery");
+        config.Region.Should().Be("us-east-1");
+        config.Validate().Should().BeEmpty("discovery needs no endpoint, coreHost or coreCaFile");
+    }
+
+    [Theory]
+    [InlineData("us-east-1")]
+    [InlineData("eu-west-2")]
+    [InlineData("ap-southeast-2")]
+    [InlineData("us-gov-west-1")]
+    public void Discovery_takes_an_aws_region(string region)
+    {
+        var config = ViaDiscovery();
+        config.Region = region;
+
+        config.Validate().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("us-east")]
+    [InlineData("US-EAST-1")]
+    [InlineData(" us-east-1")]
+    [InlineData("greengrass-ats.iot.us-east-1.amazonaws.com")]
+    public void Discovery_needs_a_region(string? region)
+    {
+        var config = ViaDiscovery();
+        config.Region = region!;
+
+        config.Validate().Should().ContainSingle(p =>
+            p == "mode discovery needs region: the AWS region of the account the thing is in, e.g. us-east-1");
+    }
+
+    [Fact]
+    public void Each_mode_name_is_reported_in_lower_case()
+    {
+        Direct().ModeName.Should().Be("direct");
+        ViaDiscovery().ModeName.Should().Be("discovery");
+        ViaCore("core-ca.pem").ModeName.Should().Be("core");
+    }
+
+    [Fact]
+    public void A_discovery_config_has_no_fixed_endpoint()
+    {
+        var act = () => IotEndpoint.From(ViaDiscovery());
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("mode discovery has no fixed endpoint*");
     }
 
     [Fact]

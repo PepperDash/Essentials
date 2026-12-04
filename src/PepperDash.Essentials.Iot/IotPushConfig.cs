@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -12,9 +13,10 @@ namespace PepperDash.Essentials.Iot;
 /// </summary>
 /// <remarks>
 /// <para>
-/// No certificate, key or root CA is in config, as a value or a reference: they are read only from the encrypted
-/// secret store (<see cref="IotCredentials"/>). The only certificate-related setting is <see cref="CoreCaFile"/>, the
-/// public CA of the site core's broker. A <c>certificate</c>, <c>privateKey</c> or <c>rootCa</c> property, or any
+/// No certificate, key or root CA is in config, as a value or a reference: the key is read only from the encrypted
+/// secret store, the certificate and root CA from the program's <c>iot</c> folder or the store
+/// (<see cref="IotCredentials"/>). The only certificate-related setting is <see cref="CoreCaFile"/>, the public CA of
+/// the site core's broker in <c>core</c> mode. A <c>certificate</c>, <c>privateKey</c> or <c>rootCa</c> property, or any
 /// value that looks like PEM, is a config error (<see cref="Validate"/>): nothing connects until it is removed.
 /// </para>
 /// <para>Key names are provisional until the team settles the config shape.</para>
@@ -27,9 +29,19 @@ public class IotPushConfig
     public const string DirectMode = "direct";
 
     /// <summary>
-    /// <see cref="Mode"/> value: through the site Greengrass core's MQTT broker.
+    /// <see cref="Mode"/> value: through the site Greengrass core's MQTT broker, at the fixed <see cref="CoreHost"/>
+    /// and <see cref="CorePort"/>, trusting the CA in <see cref="CoreCaFile"/>. A bench and fallback setting: when the
+    /// core's CA changes nothing recovers on its own; the file must be replaced by hand. Use
+    /// <see cref="DiscoveryMode"/> for a site core.
     /// </summary>
     public const string CoreMode = "core";
+
+    /// <summary>
+    /// <see cref="Mode"/> value: through the site Greengrass core's MQTT broker, found with Greengrass discovery. The
+    /// core's address(es) and CA come from AWS at program start and again after a failed connection, so a new core CA
+    /// or address is picked up without a config change. The normal setting for a processor with a core.
+    /// </summary>
+    public const string DiscoveryMode = "discovery";
 
     /// <summary>
     /// The port every connection uses unless <see cref="CorePort"/> says otherwise (spec 0.1.0: 443 everywhere).
@@ -63,7 +75,9 @@ public class IotPushConfig
     public string ThingName { get; set; }
 
     /// <summary>
-    /// <c>direct</c> (AWS IoT Core) or <c>core</c> (the site Greengrass core). Default <c>direct</c>.
+    /// <c>direct</c> (AWS IoT Core), <c>discovery</c> (the site Greengrass core, found with Greengrass discovery) or
+    /// <c>core</c> (the site Greengrass core at a fixed address with a CA file; bench and fallback only). Default
+    /// <c>direct</c>.
     /// </summary>
     [JsonProperty("mode")]
     public string Mode { get; set; } = DirectMode;
@@ -74,6 +88,13 @@ public class IotPushConfig
     /// </summary>
     [JsonProperty("endpoint")]
     public string Endpoint { get; set; }
+
+    /// <summary>
+    /// discovery: the AWS region of the account the thing is in, e.g. <c>us-east-1</c>. Discovery asks
+    /// <c>greengrass-ats.iot.&lt;region&gt;.amazonaws.com</c>.
+    /// </summary>
+    [JsonProperty("region")]
+    public string Region { get; set; }
 
     /// <summary>
     /// core: the core broker's host. It must be a name the core's server certificate carries (its connectivity info).
@@ -101,6 +122,11 @@ public class IotPushConfig
     internal static readonly IReadOnlyList<string> CredentialPropertyNames = new[] { "certificate", "privateKey", "rootCa" };
 
     /// <summary>
+    /// An AWS region name: <c>us-east-1</c>, <c>eu-west-2</c>, <c>us-gov-west-1</c>.
+    /// </summary>
+    private static readonly Regex RegionPattern = new Regex(@"^[a-z]{2}(-[a-z]+)+-\d{1,2}$", RegexOptions.CultureInvariant);
+
+    /// <summary>
     /// What marks a value as PEM.
     /// </summary>
     private const string PemMarker = "-----BEGIN";
@@ -125,6 +151,18 @@ public class IotPushConfig
     public bool IsDirectMode => string.Equals(Mode?.Trim(), DirectMode, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// Whether <see cref="Mode"/> is <c>discovery</c>. Case is ignored.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsDiscoveryMode => string.Equals(Mode?.Trim(), DiscoveryMode, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The mode name in lower case, or null when <see cref="Mode"/> is not one of them.
+    /// </summary>
+    [JsonIgnore]
+    public string ModeName => IsDirectMode ? DirectMode : IsDiscoveryMode ? DiscoveryMode : IsCoreMode ? CoreMode : null;
+
+    /// <summary>
     /// What is wrong with the config, one message per problem; empty when it can be used.
     /// </summary>
     public IReadOnlyList<string> Validate()
@@ -145,6 +183,11 @@ public class IotPushConfig
             if (!IsHostOnly(Endpoint))
                 problems.Add("mode direct needs endpoint: the ATS data endpoint host only, no scheme, port or path");
         }
+        else if (IsDiscoveryMode)
+        {
+            if (string.IsNullOrWhiteSpace(Region) || !RegionPattern.IsMatch(Region))
+                problems.Add("mode discovery needs region: the AWS region of the account the thing is in, e.g. us-east-1");
+        }
         else if (IsCoreMode)
         {
             if (!IsHostOnly(CoreHost))
@@ -156,7 +199,7 @@ public class IotPushConfig
         }
         else
         {
-            problems.Add($"mode '{Mode}' is not '{DirectMode}' or '{CoreMode}'");
+            problems.Add($"mode '{Mode}' is not '{DirectMode}', '{DiscoveryMode}' or '{CoreMode}'");
         }
 
         return problems;
@@ -176,7 +219,7 @@ public class IotPushConfig
 
         var known = new (string Name, string Value)[]
         {
-            ("thingName", ThingName), ("mode", Mode), ("endpoint", Endpoint), ("coreHost", CoreHost), ("coreCaFile", CoreCaFile),
+            ("thingName", ThingName), ("mode", Mode), ("endpoint", Endpoint), ("region", Region), ("coreHost", CoreHost), ("coreCaFile", CoreCaFile),
         };
         foreach (var (name, value) in known)
             if (LooksLikePem(value)) found.Add(name);

@@ -12,7 +12,8 @@ namespace PepperDash.Essentials.Iot;
 
 /// <summary>
 /// The <c>iotpush</c> device: the program's one connection to AWS IoT, as the processor's thing, straight to AWS IoT
-/// Core (<c>direct</c>) or through the site Greengrass core (<c>core</c>). MQTT 3.1.1, TLS 1.2 with the device
+/// Core (<c>direct</c>) or through the site Greengrass core, found with Greengrass discovery (<c>discovery</c>) or at a
+/// fixed address with a CA file (<c>core</c>, bench and fallback only). MQTT 3.1.1, TLS 1.2 with the device
 /// certificate, client ID = thing name, QoS 1, reconnects with backoff. Devices are reported through the features the
 /// processor switches on that they qualify for; nothing else can publish.
 /// </summary>
@@ -94,7 +95,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     }
 
     /// <summary>
-    /// For tests: a stand-in MQTT client, delay and secret store.
+    /// For tests: a stand-in MQTT client, delay, secret store and discovery.
     /// </summary>
     internal IotPushDevice(
         string key,
@@ -103,7 +104,8 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
         Func<string> fileFolder,
         Func<IIotMqttClient> createClient,
         Func<TimeSpan, CancellationToken, Task> delay,
-        Func<string, string> readSecret)
+        Func<string, string> readSecret,
+        IIotDiscoveryClient discovery = null)
         : base(key, name)
     {
         _readSecret = readSecret ?? throw new ArgumentNullException(nameof(readSecret));
@@ -112,7 +114,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
         _enabled = config.Enabled;
         Enabled = _enabled;
         _config = config;
-        _connection = new IotMqttConnection(this, config, _fileFolder, createClient, delay);
+        _connection = new IotMqttConnection(this, config, _fileFolder, createClient, delay, discovery: discovery);
         IsConnectedFeedback = new BoolFeedback("isConnected", () => _connection.IsConnected);
 
         _connection.Connected += (s, e) =>
@@ -220,8 +222,9 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     }
 
     /// <summary>
-    /// The <c>iotstatus</c> console command: mode, connection state, endpoint host and port, thing name, whether the
-    /// certificate and key loaded (yes or no), enabled features and counters. Never a secret.
+    /// The <c>iotstatus</c> console command: mode, connection state, in discovery mode when discovery last ran and what
+    /// it gave, the endpoint host and port in use, thing name, whether the certificate and key loaded (yes or no) and
+    /// where from, enabled features and counters. Never a secret.
     /// </summary>
     internal string Status()
     {
@@ -238,8 +241,9 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
         var holdsCredentials = _config.HoldsCredentials;
 
         return $"IoT status ({Key}){nl}"
-            + $"  Mode:        {(_config.IsDirectMode ? IotPushConfig.DirectMode : _config.IsCoreMode ? IotPushConfig.CoreMode : "not valid (see the log)")}{nl}"
+            + $"  Mode:        {_config.ModeName ?? "not valid (see the log)"}{nl}"
             + $"  Connection:  {state}{nl}"
+            + (_config.IsDiscoveryMode ? $"  Discovery:   {(holdsCredentials ? hidden : DiscoveryForStatus())}{nl}" : "")
             + $"  Endpoint:    {(holdsCredentials ? hidden : EndpointForStatus())}{nl}"
             + $"  Thing:       {(holdsCredentials ? hidden : ThingName)}{nl}"
             + $"  Credentials: {(_credentialsLoaded ? "yes" : "no")} ({CredentialSources()}){nl}"
@@ -263,8 +267,23 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     private string EndpointForStatus()
     {
         var endpoint = _connection.Endpoint;
-        if (endpoint == null && _config.Validate().Count == 0) endpoint = IotEndpoint.From(_config);
-        return endpoint == null ? "not set: the iotpush config cannot be used (see the log)" : $"{endpoint.Host}:{endpoint.Port}";
+        if (endpoint != null) return $"{endpoint.Host}:{endpoint.Port}";
+
+        if (_config.Validate().Count > 0) return "not set: the iotpush config cannot be used (see the log)";
+        if (_config.IsDiscoveryMode) return "none yet: discovery has not given one";
+
+        endpoint = IotEndpoint.From(_config);
+        return $"{endpoint.Host}:{endpoint.Port}";
+    }
+
+    /// <summary>
+    /// Discovery mode: when discovery last ran and what it gave (endpoints and CA count, or why it failed).
+    /// </summary>
+    private string DiscoveryForStatus()
+    {
+        var last = _connection.LastDiscovery;
+        var api = _config.Validate().Count == 0 ? $" ({IotDiscovery.Host(_config.Region)})" : "";
+        return last == null ? $"not run yet{api}" : last + api;
     }
 
     /// <summary>

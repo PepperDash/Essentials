@@ -11,7 +11,8 @@ using PepperDash.Core.Logging;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// The processor's MQTT connection to AWS IoT, as its thing: connects, keeps reconnecting with backoff, subscribes
+/// The processor's MQTT connection to AWS IoT, as its thing: connects (in discovery mode, to the core endpoints
+/// Greengrass discovery gives, in order), keeps reconnecting with backoff, subscribes
 /// to what the framework asks for at every connect, sends what the framework publishes in the order it was published
 /// without blocking the caller, and hands on what arrives on a subscribed topic.
 /// </summary>
@@ -20,6 +21,12 @@ namespace PepperDash.Essentials.Iot;
 /// each connect (on <see cref="Connected"/>), and it drops events itself while <see cref="IsConnected"/> is false.
 /// Messages still queued when a connection is lost are dropped too, and counted in the log. An inbound message over
 /// <see cref="IotLimits.MaxInboundPayloadBytes"/>, or on a topic not subscribed to, is dropped and logged.
+/// <para>
+/// Discovery mode: discovery runs at <see cref="Start"/> (program start and <c>iotreload</c>). Its answer is kept in
+/// memory only. Each attempt tries the endpoints in order; when none accepts (a TLS refusal after the core's CA
+/// changed, an address that moved), discovery runs again at once and the new endpoints are tried. When those fail
+/// too, or discovery itself fails, the attempt waits the usual backoff and the next one starts with discovery.
+/// </para>
 /// </remarks>
 internal sealed class IotMqttConnection : IIotSink, IDisposable
 {
@@ -34,6 +41,7 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     private readonly Func<IIotMqttClient> _createClient;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly Func<DateTime> _utcNow;
+    private readonly IIotDiscoveryClient _discovery;
     private readonly IotReconnectBackoff _backoff = new IotReconnectBackoff();
     private CancellationTokenSource _stop = new CancellationTokenSource();
     private readonly ConcurrentQueue<Outgoing> _queue = new ConcurrentQueue<Outgoing>();
@@ -50,6 +58,12 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     private Task _run;
     private volatile bool _isConnected;
     private volatile IotCredentials _credentials;
+
+    /// <summary>
+    /// Discovery mode: the endpoints of the last discovery that answered, or null to discover before the next attempt.
+    /// Memory only.
+    /// </summary>
+    private volatile IReadOnlyList<IotEndpoint> _discovered;
     private long _connections;
     private long _messagesDropped;
 
@@ -81,14 +95,23 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     public event EventHandler<IotInboundMessage> MessageReceived;
 
     /// <summary>
-    /// The endpoint in use, for log lines and status. Null until the config is checked.
+    /// The endpoint in use (connected or being tried), for log lines and status. Null until the config is checked,
+    /// and in discovery mode until discovery has given one.
     /// </summary>
     public IotEndpoint Endpoint { get; private set; }
 
     /// <summary>
-    /// What the connection goes to, for log lines and console answers: the endpoint's description.
+    /// Discovery mode: when discovery last ran and what it gave. Null until it has run.
     /// </summary>
-    public string TargetDescription => Endpoint?.Description ?? "no endpoint";
+    public IotDiscoveryStatus LastDiscovery { get; private set; }
+
+    /// <summary>
+    /// What the connection goes to, for log lines and console answers: the endpoint, or in discovery mode before an
+    /// endpoint is known, the discovery API.
+    /// </summary>
+    public string TargetDescription =>
+        Endpoint?.Description
+        ?? (_config.IsDiscoveryMode ? $"{IotPushConfig.DiscoveryMode} via {IotDiscovery.Host(_config.Region)}" : "no endpoint");
 
     /// <param name="log">Owner of the log lines, the <c>iotpush</c> device.</param>
     /// <param name="config">The device config.</param>
@@ -96,13 +119,15 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     /// <param name="createClient">Makes the MQTT client for one attempt. Defaults to MQTTnet.</param>
     /// <param name="delay">Waits between attempts. Defaults to <see cref="Task.Delay(TimeSpan, CancellationToken)"/>.</param>
     /// <param name="utcNow">Clock, to time how long a connection lasted. Defaults to <see cref="DateTime.UtcNow"/>.</param>
+    /// <param name="discovery">Makes the Greengrass discovery request. Defaults to <see cref="IotDiscoveryHttpClient"/>.</param>
     public IotMqttConnection(
         IKeyed log,
         IotPushConfig config,
         Func<string> fileFolder,
         Func<IIotMqttClient> createClient = null,
         Func<TimeSpan, CancellationToken, Task> delay = null,
-        Func<DateTime> utcNow = null)
+        Func<DateTime> utcNow = null,
+        IIotDiscoveryClient discovery = null)
     {
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _config = config ?? throw new ArgumentNullException(nameof(config));
@@ -110,6 +135,7 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
         _createClient = createClient ?? (() => new MqttNetClient());
         _delay = delay ?? Task.Delay;
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
+        _discovery = discovery ?? new IotDiscoveryHttpClient();
     }
 
     /// <summary>
@@ -146,7 +172,9 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
                 return false;
             }
 
-            Endpoint = IotEndpoint.From(_config);
+            // Discovery mode: no endpoint until discovery answers, and discovery runs again at every start.
+            Endpoint = _config.IsDiscoveryMode ? null : IotEndpoint.From(_config);
+            _discovered = null;
             _credentials = credentials;
             var stop = _stop.Token;
             _run = Task.Run(() => RunAsync(stop));
@@ -220,13 +248,13 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
 
     private async Task RunAsync(CancellationToken stop)
     {
-        _log.LogInformation("IoT connecting to {endpoint} as {thing}", Endpoint.Description, _config.ThingName);
+        _log.LogInformation("IoT connecting to {endpoint} as {thing}", TargetDescription, _config.ThingName);
 
         while (!stop.IsCancellationRequested)
         {
             try
             {
-                await RunOneConnectionAsync(stop).ConfigureAwait(false);
+                await ConnectOnceAsync(stop).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested)
             {
@@ -234,8 +262,10 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
             }
             catch (Exception ex)
             {
+                // Discovery mode: each endpoint's failure is already logged; this one is about the whole attempt.
                 _log.LogError("IoT connection to {endpoint} failed: {message}",
-                    Endpoint.Description, (ex.InnerException ?? ex).Message);
+                    _config.IsDiscoveryMode ? $"{IotPushConfig.DiscoveryMode} via {IotDiscovery.Host(_config.Region)}" : TargetDescription,
+                    (ex.InnerException ?? ex).Message);
             }
 
             if (stop.IsCancellationRequested) break;
@@ -257,10 +287,117 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     }
 
     /// <summary>
-    /// Connects once and runs until the connection is lost or the program stops.
+    /// One attempt: direct and core connect to their one endpoint; discovery tries the discovered endpoints, and
+    /// discovers again when none accepts. Returns after a connection was made and lost; throws when none was made.
     /// </summary>
-    private async Task RunOneConnectionAsync(CancellationToken stop)
+    private async Task ConnectOnceAsync(CancellationToken stop)
     {
+        if (!_config.IsDiscoveryMode)
+        {
+            var endpoint = IotEndpoint.From(_config);
+            var serverCa = IotEndpoint.ServerCaPem(_config, _credentials.RootCaPem, _fileFolder());
+            await RunOneConnectionAsync(endpoint, serverCa, stop).ConfigureAwait(false);
+            return;
+        }
+
+        var endpoints = _discovered;
+        var fromEarlierDiscovery = endpoints != null;
+        if (!fromEarlierDiscovery) endpoints = await DiscoverAsync(stop).ConfigureAwait(false);
+
+        if (await TryEachAsync(endpoints, stop).ConfigureAwait(false)) return;
+        _discovered = null;
+
+        if (fromEarlierDiscovery)
+        {
+            // The core's CA or address may have changed since that answer: ask again and try what it gives now.
+            _log.LogInformation("IoT: no core endpoint from the last discovery accepted the connection; discovering again");
+            endpoints = await DiscoverAsync(stop).ConfigureAwait(false);
+            if (await TryEachAsync(endpoints, stop).ConfigureAwait(false)) return;
+            _discovered = null;
+        }
+
+        throw new IotConnectException($"none of the {endpoints.Count} core endpoint(s) from discovery accepted the connection");
+    }
+
+    /// <summary>
+    /// Tries each endpoint in order until one connects. True when one connected (and the connection has since ended);
+    /// false when none did. Each failure is logged.
+    /// </summary>
+    private async Task<bool> TryEachAsync(IReadOnlyList<IotEndpoint> endpoints, CancellationToken stop)
+    {
+        foreach (var endpoint in endpoints)
+        {
+            try
+            {
+                await RunOneConnectionAsync(endpoint, endpoint.DiscoveredCaPem, stop).ConfigureAwait(false);
+                return true;
+            }
+            catch (IotConnectException ex) when (!stop.IsCancellationRequested)
+            {
+                _log.LogWarning("IoT connection to {endpoint} failed: {message}", endpoint.Description, ex.Message);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Asks Greengrass discovery for the core endpoints and keeps them in memory. Records the outcome in
+    /// <see cref="LastDiscovery"/>; throws when discovery fails or gives no usable endpoint.
+    /// </summary>
+    private async Task<IReadOnlyList<IotEndpoint>> DiscoverAsync(CancellationToken stop)
+    {
+        var host = IotDiscovery.Host(_config.Region);
+        var credentials = _credentials;
+        _log.LogInformation("IoT discovery: asking {host} for the core of {thing}", host, _config.ThingName);
+
+        try
+        {
+            string body;
+            using (var certificate = LoadClientCertificate(credentials.CertificatePem, credentials.PrivateKeyPem))
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop))
+            {
+                timeout.CancelAfter(ConnectTimeout);
+                try
+                {
+                    body = await _discovery.GetAsync(host, IotDiscovery.Path(_config.ThingName), certificate,
+                        credentials.RootCaPem, timeout.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!stop.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"no answer within {ConnectTimeout.TotalSeconds} s");
+                }
+            }
+
+            var endpoints = IotDiscovery.Parse(body, out var skipped);
+            foreach (var note in skipped) _log.LogWarning("IoT discovery: {note}", note);
+
+            var summary = $"{endpoints.Count} endpoint(s) {string.Join(", ", endpoints.Select(e => $"{e.Host}:{e.Port}"))}; " +
+                $"{endpoints.Max(e => e.DiscoveredCaCount)} CA(s)";
+            LastDiscovery = new IotDiscoveryStatus(_utcNow(), true, summary);
+            _log.LogInformation("IoT discovery: {summary}", summary);
+            _discovered = endpoints;
+            return endpoints;
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var message = (ex.InnerException ?? ex).Message;
+            LastDiscovery = new IotDiscoveryStatus(_utcNow(), false, message);
+            throw new InvalidOperationException($"discovery failed: {message}", ex);
+        }
+    }
+
+    /// <summary>
+    /// Connects once to <paramref name="endpoint"/> and runs until the connection is lost or the program stops.
+    /// Throws <see cref="IotConnectException"/> when the connection is not made.
+    /// </summary>
+    private async Task RunOneConnectionAsync(IotEndpoint endpoint, string serverCaPem, CancellationToken stop)
+    {
+        Endpoint = endpoint;
         var credentials = _credentials;
         using var client = _createClient();
         using var certificate = LoadClientCertificate(credentials.CertificatePem, credentials.PrivateKeyPem);
@@ -271,10 +408,10 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
 
         var options = new IotConnectOptions
         {
-            Endpoint = Endpoint,
+            Endpoint = endpoint,
             ClientId = _config.ThingName,
             ClientCertificate = certificate,
-            ServerCaPem = IotEndpoint.ServerCaPem(_config, credentials.RootCaPem, _fileFolder()),
+            ServerCaPem = serverCaPem,
         };
 
         using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop))
@@ -286,7 +423,12 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
             }
             catch (OperationCanceledException) when (!stop.IsCancellationRequested)
             {
-                throw new TimeoutException($"no connection within {ConnectTimeout.TotalSeconds} s");
+                throw new IotConnectException($"no connection within {ConnectTimeout.TotalSeconds} s");
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                // A refused TLS handshake, an unreachable host, a refused CONNECT.
+                throw new IotConnectException((ex.InnerException ?? ex).Message, ex);
             }
         }
 
@@ -310,7 +452,7 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
         if (addedSince.Count > 0) _queued.Release(addedSince.Count);
         Interlocked.Increment(ref _connections);
         var sender = Task.Run(() => SendAsync(client, session.Token));
-        _log.LogInformation("IoT connected to {endpoint} as {thing}", Endpoint.Description, _config.ThingName);
+        _log.LogInformation("IoT connected to {endpoint} as {thing}", endpoint.Description, _config.ThingName);
         Raise(Connected, nameof(Connected));
 
         string reason;
@@ -347,7 +489,7 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
         _backoff.ConnectionEnded(upFor);
 
         _log.LogWarning("IoT disconnected from {endpoint} after {seconds:0} s: {reason}{dropped}",
-            Endpoint.Description, upFor.TotalSeconds, reason,
+            endpoint.Description, upFor.TotalSeconds, reason,
             dropped > 0 ? $"; {dropped} queued message(s) dropped" : "");
         Raise(Disconnected, nameof(Disconnected));
     }
@@ -493,6 +635,16 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     {
         Stop(TimeSpan.FromSeconds(5));
         _queued.Dispose();
+    }
+
+    /// <summary>
+    /// A connection attempt to one endpoint failed before the connection was made.
+    /// </summary>
+    private sealed class IotConnectException : Exception
+    {
+        public IotConnectException(string message, Exception inner = null) : base(message, inner)
+        {
+        }
     }
 
     private readonly struct Outgoing

@@ -125,7 +125,12 @@ internal sealed class MqttNetClient : IIotMqttClient
                     tls.WithApplicationProtocols(new List<SslApplicationProtocol> { new SslApplicationProtocol(endpoint.Alpn) });
 
                 if (!string.IsNullOrWhiteSpace(options.ServerCaPem))
-                    tls.WithTrustChain(new X509Certificate2Collection { X509Certificate2.CreateFromPem(options.ServerCaPem) });
+                {
+                    // Every certificate in the PEM: discovery can give a core group more than one CA.
+                    var chain = new X509Certificate2Collection();
+                    chain.ImportFromPem(options.ServerCaPem);
+                    tls.WithTrustChain(chain);
+                }
             })
             .Build();
     }

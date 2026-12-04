@@ -24,7 +24,8 @@ internal sealed class IotConnectOptions
     public X509Certificate2 ClientCertificate { get; set; }
 
     /// <summary>
-    /// The CA that signs the server's certificate, as PEM, or null for the processor's trust store.
+    /// The CA(s) that sign the server's certificate, as PEM (one or more certificates), or null for the processor's
+    /// trust store.
     /// </summary>
     public string ServerCaPem { get; set; }
 }

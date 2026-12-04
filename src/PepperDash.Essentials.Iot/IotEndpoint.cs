@@ -4,7 +4,7 @@ using System.IO;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// Where the connection goes. Only host, port, ALPN and the server CA differ between direct and core.
+/// Where the connection goes. Only host, port, ALPN and the server CA differ between direct, discovery and core.
 /// </summary>
 internal sealed class IotEndpoint
 {
@@ -12,6 +12,11 @@ internal sealed class IotEndpoint
     /// ALPN that lets AWS IoT Core take MQTT with a client certificate on port 443.
     /// </summary>
     public const string DirectAlpn = "x-amzn-mqtt-ca";
+
+    /// <summary>
+    /// The <see cref="IotPushConfig.Mode"/> this endpoint is for, in lower case.
+    /// </summary>
+    public string Mode { get; }
 
     public string Host { get; }
 
@@ -23,28 +28,52 @@ internal sealed class IotEndpoint
     public string Alpn { get; }
 
     /// <summary>
+    /// discovery: the core CA(s) discovery returned for this endpoint, as PEM. Null for direct and core, whose server
+    /// CA comes from <see cref="ServerCaPem(IotPushConfig, string, string)"/>.
+    /// </summary>
+    public string DiscoveredCaPem { get; }
+
+    /// <summary>
+    /// discovery: how many CAs <see cref="DiscoveredCaPem"/> holds. 0 otherwise.
+    /// </summary>
+    public int DiscoveredCaCount { get; }
+
+    /// <summary>
     /// For log lines: mode, host and port. Never a secret.
     /// </summary>
-    public string Description => $"{(Alpn != null ? IotPushConfig.DirectMode : IotPushConfig.CoreMode)} {Host}:{Port}";
+    public string Description => $"{Mode} {Host}:{Port}";
 
-    private IotEndpoint(string host, int port, string alpn)
+    private IotEndpoint(string mode, string host, int port, string alpn, string discoveredCaPem = null, int discoveredCaCount = 0)
     {
+        Mode = mode;
         Host = host;
         Port = port;
         Alpn = alpn;
+        DiscoveredCaPem = discoveredCaPem;
+        DiscoveredCaCount = discoveredCaCount;
     }
 
     /// <summary>
-    /// The endpoint for a config that passed <see cref="IotPushConfig.Validate"/>.
+    /// One core broker endpoint from Greengrass discovery, with the CA(s) of its core's group. No ALPN.
+    /// </summary>
+    public static IotEndpoint Discovered(string host, int port, string caPem, int caCount) =>
+        new IotEndpoint(IotPushConfig.DiscoveryMode, host, port, null, caPem, caCount);
+
+    /// <summary>
+    /// The endpoint for a direct or core config that passed <see cref="IotPushConfig.Validate"/>. A discovery config
+    /// has none until discovery answers (<see cref="IotDiscovery"/>).
     /// </summary>
     public static IotEndpoint From(IotPushConfig config)
     {
         if (config == null) throw new ArgumentNullException(nameof(config));
 
-        if (config.IsDirectMode) return new IotEndpoint(config.Endpoint, IotPushConfig.DefaultPort, DirectAlpn);
-        if (config.IsCoreMode) return new IotEndpoint(config.CoreHost, config.CorePort, null);
+        if (config.IsDirectMode) return new IotEndpoint(IotPushConfig.DirectMode, config.Endpoint, IotPushConfig.DefaultPort, DirectAlpn);
+        if (config.IsCoreMode) return new IotEndpoint(IotPushConfig.CoreMode, config.CoreHost, config.CorePort, null);
+        if (config.IsDiscoveryMode)
+            throw new InvalidOperationException("mode discovery has no fixed endpoint: it comes from Greengrass discovery");
 
-        throw new InvalidOperationException($"mode '{config.Mode}' is not '{IotPushConfig.DirectMode}' or '{IotPushConfig.CoreMode}'");
+        throw new InvalidOperationException(
+            $"mode '{config.Mode}' is not '{IotPushConfig.DirectMode}', '{IotPushConfig.DiscoveryMode}' or '{IotPushConfig.CoreMode}'");
     }
 
     /// <summary>

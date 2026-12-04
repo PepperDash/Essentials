@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using PepperDash.Core;
@@ -42,6 +43,13 @@ internal sealed class FakeBroker
     public FakeBroker Fail(int times = 1)
     {
         for (var i = 0; i < times; i++) Outcomes.Enqueue(new IOException("connection refused"));
+        return this;
+    }
+
+    /// <summary>The next attempt fails the TLS handshake, as when the core's CA is not the one trusted.</summary>
+    public FakeBroker RefuseTls()
+    {
+        Outcomes.Enqueue(new AuthenticationException("the remote certificate is invalid according to the validation procedure"));
         return this;
     }
 
@@ -111,6 +119,44 @@ internal sealed class FakeMqttClient : IIotMqttClient
     public void Dispose() => Disposed = true;
 }
 
+/// <summary>
+/// Stands in for the Greengrass discovery API: answers each request with the next queued body or exception, and
+/// records each request. With none left, a request waits until it is cancelled.
+/// </summary>
+internal sealed class FakeDiscovery : IIotDiscoveryClient
+{
+    public ConcurrentQueue<object> Answers { get; } = new();
+
+    public ConcurrentQueue<(string Host, string Path, string ClientSubject, string? RootCaPem)> Requests { get; } = new();
+
+    public FakeDiscovery Answer(string body)
+    {
+        Answers.Enqueue(body);
+        return this;
+    }
+
+    public FakeDiscovery Fail(Exception error)
+    {
+        Answers.Enqueue(error);
+        return this;
+    }
+
+    public async Task<string> GetAsync(string host, string path, X509Certificate2 clientCertificate, string? rootCaPem,
+        CancellationToken cancellationToken)
+    {
+        Requests.Enqueue((host, path, clientCertificate.Subject, rootCaPem));
+
+        if (Answers.TryDequeue(out var answer))
+        {
+            if (answer is Exception error) throw error;
+            return (string)answer;
+        }
+
+        await Task.Delay(Timeout.Infinite, cancellationToken);
+        return "";
+    }
+}
+
 internal sealed class LogOwner : IKeyed
 {
     public string Key => "iot-test";
@@ -121,6 +167,8 @@ internal static class IotConnectionTest
     public const string ThingName = "dev-e01-ggv2-company-device";
     public const string Endpoint = "a1b2c3d4e5f6g7-ats.iot.us-east-1.amazonaws.com";
     public const string CoreHost = "core.site.example";
+    public const string Region = "us-east-1";
+    public const string DiscoveryHost = "greengrass-ats.iot.us-east-1.amazonaws.com";
 
     private static readonly Lazy<(string Cert, string Key)> DeviceCert = new(() => MakeCertificate("device"));
     private static readonly Lazy<(string Cert, string Key)> CaCert = new(() => MakeCertificate("test ca"));
@@ -164,6 +212,49 @@ internal static class IotConnectionTest
             return Values.TryGetValue(key, out var value) ? value : null;
         }
     }
+
+    public static IotPushConfig ViaDiscovery() => new()
+    {
+        ThingName = ThingName,
+        Mode = "discovery",
+        Region = Region,
+    };
+
+    /// <summary>
+    /// A Greengrass discovery answer: one group per entry, each with its CAs and one core with its connectivity list.
+    /// </summary>
+    public static string DiscoveryResponse(params (string[] Cas, (string Host, object Port)[] Connectivity)[] groups)
+    {
+        var json = new Newtonsoft.Json.Linq.JObject
+        {
+            ["GGGroups"] = new Newtonsoft.Json.Linq.JArray(groups.Select((g, i) => new Newtonsoft.Json.Linq.JObject
+            {
+                ["GGGroupId"] = $"greengrassV2-coreDevice-core-{i}",
+                ["Cores"] = new Newtonsoft.Json.Linq.JArray(new Newtonsoft.Json.Linq.JObject
+                {
+                    ["thingArn"] = $"arn:aws:iot:us-east-1:123456789012:thing/core-{i}",
+                    ["Connectivity"] = new Newtonsoft.Json.Linq.JArray(g.Connectivity.Select((c, j) => new Newtonsoft.Json.Linq.JObject
+                    {
+                        ["id"] = $"conn-{j}",
+                        ["HostAddress"] = c.Host,
+                        ["PortNumber"] = Newtonsoft.Json.Linq.JToken.FromObject(c.Port),
+                        ["Metadata"] = "",
+                    })),
+                }),
+                ["CAs"] = new Newtonsoft.Json.Linq.JArray(g.Cas),
+            })),
+        };
+        return json.ToString();
+    }
+
+    private static readonly Lazy<string> CoreCa1 = new(() => MakeCertificate("core ca one").Cert);
+    private static readonly Lazy<string> CoreCa2 = new(() => MakeCertificate("core ca two").Cert);
+
+    /// <summary>The core CA a test core group has.</summary>
+    public static string CoreCaPem => CoreCa1.Value;
+
+    /// <summary>A second core CA: a second CA in the same group, or the CA after the core's CA changed.</summary>
+    public static string CoreCa2Pem => CoreCa2.Value;
 
     public static IotPushConfig ViaCore(string coreCaFile, int port = 443) => new()
     {
