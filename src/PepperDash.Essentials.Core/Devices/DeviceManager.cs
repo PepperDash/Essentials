@@ -259,7 +259,7 @@ public static class DeviceManager
             _allDevicesInitializedRaised = true;
         }
 
-        Debug.LogMessage(LogEventLevel.Information, "****All Devices Initalized****");
+        Debug.LogMessage(LogEventLevel.Information, "****All Devices Initialized****");
 
         OnAllDevicesInitialized();
     }
