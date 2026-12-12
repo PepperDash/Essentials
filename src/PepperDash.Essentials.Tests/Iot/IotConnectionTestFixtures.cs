@@ -142,7 +142,7 @@ internal sealed class FakeDiscovery : IIotDiscoveryClient
     }
 
     public async Task<string> GetAsync(string host, string path, X509Certificate2 clientCertificate, string? rootCaPem,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Action<string>? progress = null)
     {
         Requests.Enqueue((host, path, clientCertificate.Subject, rootCaPem));
 

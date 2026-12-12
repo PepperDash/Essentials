@@ -354,6 +354,13 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
         try
         {
             string body;
+            var step = "starting";
+            void Progress(string next)
+            {
+                step = next;
+                _log.LogInformation("IoT discovery: {step}", next);
+            }
+
             using (var certificate = LoadClientCertificate(credentials.CertificatePem, credentials.PrivateKeyPem))
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop))
             {
@@ -361,11 +368,11 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
                 try
                 {
                     body = await _discovery.GetAsync(host, IotDiscovery.Path(_config.ThingName), certificate,
-                        credentials.RootCaPem, timeout.Token).ConfigureAwait(false);
+                        credentials.RootCaPem, timeout.Token, Progress).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!stop.IsCancellationRequested)
                 {
-                    throw new TimeoutException($"no answer within {ConnectTimeout.TotalSeconds} s");
+                    throw new TimeoutException($"no answer within {ConnectTimeout.TotalSeconds} s (last step: {step})");
                 }
             }
 

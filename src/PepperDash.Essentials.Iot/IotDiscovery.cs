@@ -188,8 +188,10 @@ internal interface IIotDiscoveryClient
     /// <param name="clientCertificate">The device certificate with its private key.</param>
     /// <param name="rootCaPem">The root CA that signs the API's certificate, as PEM, or null for the processor's trust store.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
+    /// <param name="progress">Told each step as it starts (connect, TLS, request, answer), so a hang can be placed.
+    /// Never given a secret.</param>
     Task<string> GetAsync(string host, string path, X509Certificate2 clientCertificate, string rootCaPem,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken, Action<string> progress = null);
 }
 
 /// <summary>
@@ -204,10 +206,14 @@ internal sealed class IotDiscoveryHttpClient : IIotDiscoveryClient
     public const int MaxResponseBytes = 256 * 1024;
 
     public async Task<string> GetAsync(string host, string path, X509Certificate2 clientCertificate, string rootCaPem,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Action<string> progress = null)
     {
+        progress ??= _ => { };
+
+        progress($"connecting to {host}:{IotDiscovery.Port}");
         using var tcp = new TcpClient();
         await tcp.ConnectAsync(host, IotDiscovery.Port, cancellationToken).ConfigureAwait(false);
+        progress($"connected to {tcp.Client.RemoteEndPoint}; TLS handshake with ALPN {IotDiscovery.Alpn}");
         using var ssl = new SslStream(tcp.GetStream());
 
         var options = new SslClientAuthenticationOptions
@@ -223,15 +229,26 @@ internal sealed class IotDiscoveryHttpClient : IIotDiscoveryClient
         }
 
         await ssl.AuthenticateAsClientAsync(options, cancellationToken).ConfigureAwait(false);
+        var alpn = ssl.NegotiatedApplicationProtocol.ToString();
+        progress($"TLS done ({ssl.SslProtocol}, ALPN '{(string.IsNullOrEmpty(alpn) ? "none" : alpn)}'); sending GET {path}");
 
         var request = $"GET {path} HTTP/1.1\r\nHost: {host}\r\nAccept: application/json\r\nConnection: close\r\n\r\n";
         await ssl.WriteAsync(Encoding.ASCII.GetBytes(request), cancellationToken).ConfigureAwait(false);
+        progress("request sent; reading the answer until the connection closes");
 
-        var raw = await ReadAllAsync(ssl, cancellationToken).ConfigureAwait(false);
+        var raw = await ReadAllAsync(ssl, cancellationToken, progress).ConfigureAwait(false);
+        progress($"answer read: {raw.Length} characters, '{FirstLine(raw)}'");
         return Body(raw);
     }
 
-    private static async Task<string> ReadAllAsync(Stream stream, CancellationToken cancellationToken)
+    private static string FirstLine(string raw)
+    {
+        var end = raw.IndexOf("\r\n", StringComparison.Ordinal);
+        return end < 0 ? raw.Substring(0, Math.Min(raw.Length, 80)) : raw.Substring(0, end);
+    }
+
+    private static async Task<string> ReadAllAsync(Stream stream, CancellationToken cancellationToken,
+        Action<string> progress)
     {
         using var buffer = new MemoryStream();
         var chunk = new byte[8192];
@@ -241,9 +258,46 @@ internal sealed class IotDiscoveryHttpClient : IIotDiscoveryClient
             if (buffer.Length + read > MaxResponseBytes)
                 throw new InvalidOperationException($"discovery answer is over {MaxResponseBytes} bytes");
             buffer.Write(chunk, 0, read);
+            progress($"{buffer.Length} bytes read so far");
+
+            // The discovery API keeps the connection open after its answer, Connection: close or not (seen on the
+            // bench RMC4, 2026-12-11), so the answer ends when its own length says so, not when the socket closes.
+            var soFar = Encoding.UTF8.GetString(buffer.ToArray());
+            if (IsComplete(soFar)) return soFar;
         }
 
         return Encoding.UTF8.GetString(buffer.ToArray());
+    }
+
+    /// <summary>
+    /// True once <paramref name="raw"/> holds a whole HTTP/1.1 answer: the head, then as many body bytes as
+    /// Content-Length gives, or a chunked body up to its last (zero-length) chunk. An answer with neither ends only
+    /// when the connection closes.
+    /// </summary>
+    internal static bool IsComplete(string raw)
+    {
+        var split = raw.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+        if (split < 0) return false;
+
+        var head = raw.Substring(0, split);
+        var body = raw.Substring(split + 4);
+
+        if (head.IndexOf("Transfer-Encoding: chunked", StringComparison.OrdinalIgnoreCase) >= 0)
+            return (body.StartsWith("0\r\n", StringComparison.Ordinal)
+                    || body.IndexOf("\r\n0\r\n", StringComparison.Ordinal) >= 0)
+                && body.EndsWith("\r\n\r\n", StringComparison.Ordinal);
+
+        foreach (var line in head.Split(new[] { "\r\n" }, StringSplitOptions.None))
+        {
+            var colon = line.IndexOf(':');
+            if (colon < 0 || !line.Substring(0, colon).Trim().Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (int.TryParse(line.Substring(colon + 1).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture,
+                    out var length))
+                return Encoding.UTF8.GetByteCount(body) >= length;
+        }
+
+        return false;
     }
 
     /// <summary>

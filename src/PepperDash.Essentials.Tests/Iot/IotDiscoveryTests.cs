@@ -397,4 +397,16 @@ public class IotDiscoveryStatusTests : IDisposable
 
         device.Reload().Should().EndWith($"connecting to discovery via {DiscoveryHost}");
     }
+
+    [Theory]
+    [InlineData("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}", true)]
+    [InlineData("HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\r\n{}", false)]
+    [InlineData("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n", false)]
+    [InlineData("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n", true)]
+    [InlineData("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n", false)]
+    [InlineData("HTTP/1.1 200 OK\r\n\r\n{}", false)]
+    public void An_answer_is_complete_by_its_length_not_by_the_connection_closing(string raw, bool complete)
+    {
+        IotDiscoveryHttpClient.IsComplete(raw).Should().Be(complete);
+    }
 }
