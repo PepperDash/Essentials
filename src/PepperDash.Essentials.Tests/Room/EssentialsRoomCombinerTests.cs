@@ -226,4 +226,32 @@ public sealed class EssentialsRoomCombinerTests : IDisposable
         actions.Log.Should().Equal("combined:start", "combined:end", "divided");
         combiner.CurrentScenario!.Key.Should().Be("divided");
     }
+
+    [Fact]
+    public async Task A_QueuedScenarioChange_WaitsAgain_WhenTheTieLinesAreReset()
+    {
+        var actions = Add(new ScenarioActions(NewKey("scenarioActions")));
+        var combiner = ManualCombiner(actions.Key, nameof(ScenarioActions.RunCombined), nameof(ScenarioActions.RunDivided));
+        DeviceManager.NotifyTieLinesLoaded();
+
+        var first = combiner.DetermineRoomCombinationScenario();
+        combiner.Partitions.Single().SetPartitionStatePresent();
+        var second = combiner.DetermineRoomCombinationScenario();
+
+        // What a reload does first, while the second change is queued behind the first.
+        DeviceManager.ResetTieLinesLoaded();
+        actions.CombinedGate.SetResult();
+        await first.WaitAsync(Timeout);
+
+        // Long enough for the queued change to have run if it didn't check the tie lines again.
+        await Task.WhenAny(second, Task.Delay(250));
+        second.IsCompleted.Should().BeFalse("the new load's tie lines aren't loaded yet");
+        actions.Log.Should().Equal("combined:start", "combined:end");
+
+        DeviceManager.NotifyTieLinesLoaded();
+        await second.WaitAsync(Timeout);
+
+        actions.Log.Should().Equal("combined:start", "combined:end", "divided");
+        combiner.CurrentScenario!.Key.Should().Be("divided");
+    }
 }
