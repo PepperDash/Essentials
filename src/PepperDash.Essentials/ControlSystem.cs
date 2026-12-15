@@ -376,6 +376,10 @@ namespace PepperDash.Essentials
         /// </summary>
         void Load()
         {
+            // Each load signals its own tie lines loaded. A reload doesn't always tear down first, so
+            // the previous load's state would otherwise carry over.
+            DeviceManager.ResetTieLinesLoaded();
+
             LoadDevices();
             LoadRooms();
             LoadLogoServer();
@@ -463,6 +467,20 @@ namespace PepperDash.Essentials
         /// LoadTieLines method
         /// </summary>
         public void LoadTieLines()
+        {
+            try
+            {
+                LoadTieLinesFromConfig();
+            }
+            finally
+            {
+                // Devices activated before this; let those waiting to route know the tie lines are loaded
+                // (#1568). In a finally so they're never left waiting, even if mapping the routes throws.
+                DeviceManager.NotifyTieLinesLoaded();
+            }
+        }
+
+        private void LoadTieLinesFromConfig()
         {
             // In the future, we can't necessarily just clear here because devices
             // might be making their own internal sources/tie lines

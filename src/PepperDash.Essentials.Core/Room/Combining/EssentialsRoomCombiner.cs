@@ -77,7 +77,9 @@ namespace PepperDash.Essentials.Core
 
         private int _scenarioChangeDebounceTimeSeconds = 10; // default to 10s
 
-        private Mutex _scenarioChange = new Mutex();
+        // Serializes choosing and applying a scenario (#1570). Changes start from timers, the startup
+        // handler and API calls on different threads, and applying one awaits its actions.
+        private readonly SemaphoreSlim _scenarioChange = new SemaphoreSlim(1, 1);
 
         /// <summary>
         /// Initializes a new instance of the <see cref="EssentialsRoomCombiner"/> class, which manages room combination
@@ -204,7 +206,7 @@ namespace PepperDash.Essentials.Core
 
             if (_scenarioChangeDebounceTimer == null)
             {
-                _scenarioChangeDebounceTimer = new CTimer((o) => DetermineRoomCombinationScenario(), time);
+                _scenarioChangeDebounceTimer = new CTimer((o) => _ = DetermineRoomCombinationScenario(), time);
             }
             else
             {
@@ -213,16 +215,65 @@ namespace PepperDash.Essentials.Core
         }
 
         /// <summary>
-        /// Determines the current room combination scenario based on the state of the partition sensors
+        /// Determines the current room combination scenario based on the state of the partition sensors.
+        /// Waits until the tie lines are loaded, then for a change already in progress to finish.
         /// </summary>
-        private void DetermineRoomCombinationScenario()
+        /// <remarks>
+        /// Every scenario change comes through here: at startup, after a partition change (sensor or
+        /// manual) and from <see cref="SetAutoMode"/>. A scenario's activation actions and
+        /// <see cref="RoomCombinationScenarioChanged"/> subscribers can route, and a route made before the
+        /// tie lines load finds no path (#1570).
+        /// <para>A change waits for the one in progress however long it takes, so an action that never
+        /// completes holds up later changes too. Never throws: a failure is logged against the combiner,
+        /// as callers such as the debounce timer can't observe it.</para>
+        /// </remarks>
+        private async Task DetermineRoomCombinationScenario()
         {
-            if (_scenarioChangeDebounceTimer != null)
+            try
             {
-                _scenarioChangeDebounceTimer.Dispose();
-                _scenarioChangeDebounceTimer = null;
-            }
+                if (_scenarioChangeDebounceTimer != null)
+                {
+                    _scenarioChangeDebounceTimer.Dispose();
+                    _scenarioChangeDebounceTimer = null;
+                }
 
+                // Before taking the semaphore: a wait dropped at a teardown never completes, and mustn't hold it.
+                if (!DeviceManager.AreTieLinesLoaded)
+                {
+                    this.LogDebug("Waiting for the tie lines to load before changing the room combination scenario");
+                }
+
+                await WhenTieLinesLoaded();
+
+                await _scenarioChange.WaitAsync();
+                try
+                {
+                    await DetermineAndChangeScenario();
+                }
+                finally
+                {
+                    _scenarioChange.Release();
+                }
+            }
+            catch (Exception ex)
+            {
+                this.LogException(ex, "Error determining the room combination scenario");
+            }
+        }
+
+        // Completes at once if the tie lines are loaded. Otherwise it completes when they are, and the
+        // caller continues on the thread pool rather than on the thread running the load.
+        private static Task WhenTieLinesLoaded()
+        {
+            var loaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            DeviceManager.RunWhenTieLinesLoaded(() => loaded.TrySetResult(true));
+            return loaded.Task;
+        }
+
+        // Called while holding _scenarioChange, so the partition states are read and the scenario applied
+        // without another change in between.
+        private async Task DetermineAndChangeScenario()
+        {
             this.LogInformation("Determining Combination Scenario");
 
             var currentScenario = RoomCombinationScenarios.FirstOrDefault((s) =>
@@ -235,11 +286,17 @@ namespace PepperDash.Essentials.Core
                     // get the partition by key
                     var partition = Partitions.FirstOrDefault((p) => p.Key.Equals(partitionState.PartitionKey));
 
+                    // A partition key the combiner doesn't have is ignored (#1573).
+                    if (partition == null)
+                    {
+                        continue;
+                    }
+
                     this.LogDebug("Expected State: {partitionPresent} Actual State: {partitionState}", partitionState.PartitionPresent, partition.PartitionPresentFeedback.BoolValue);
 
-                    if (partition != null && partitionState.PartitionPresent != partition.PartitionPresentFeedback.BoolValue)
+                    if (partitionState.PartitionPresent != partition.PartitionPresentFeedback.BoolValue)
                     {
-                        // the partition can't be found or the state doesn't match
+                        // the state doesn't match
                         return false;
                     }
                 }
@@ -250,7 +307,7 @@ namespace PepperDash.Essentials.Core
             if (currentScenario != null)
             {
                 this.LogInformation("Found combination Scenario {scenarioKey}", currentScenario.Key);
-                ChangeScenario(currentScenario);
+                await ChangeScenario(currentScenario);
             }
         }
 
@@ -330,7 +387,7 @@ namespace PepperDash.Essentials.Core
                 partition.SetAutoMode();
             }
 
-            DetermineRoomCombinationScenario();
+            _ = DetermineRoomCombinationScenario();
         }
 
         /// <summary>

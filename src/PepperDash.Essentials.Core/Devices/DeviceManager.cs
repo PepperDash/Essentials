@@ -26,9 +26,48 @@ namespace PepperDash.Essentials.Core
         public static event EventHandler<EventArgs> AllDevicesRegistered;
 
         /// <summary>
-        /// Raised when all devices have been initialized
+        /// Raised at most once per activation, when every <see cref="EssentialsDevice"/> has finished
+        /// its initialization (which runs on the thread pool after <see cref="AllDevicesActivated"/>).
         /// </summary>
+        /// <remarks>
+        /// Raised on a thread-pool thread, in no fixed order with the tie-line load: the tie lines may
+        /// not be loaded yet. Startup work that routes should also wait with
+        /// <see cref="RunWhenTieLinesLoaded"/>.
+        /// </remarks>
         public static event EventHandler<EventArgs> AllDevicesInitialized;
+
+        /// <summary>
+        /// Raised once per load, after the control system has loaded the tie lines from config
+        /// (also when the config has none). Devices are activated before the tie lines load, so a route
+        /// made during or right after activation can find no path. Prefer
+        /// <see cref="RunWhenTieLinesLoaded"/>, which also covers the case where the tie lines are
+        /// already loaded.
+        /// </summary>
+        /// <remarks>
+        /// Handlers run synchronously on the thread running the load, one at a time, before the actions
+        /// waiting in <see cref="RunWhenTieLinesLoaded"/>. A handler that throws is logged and the rest
+        /// still run.
+        /// </remarks>
+        public static event EventHandler<EventArgs> AllTieLinesLoaded;
+
+        /// <summary>
+        /// True once the control system has finished loading the tie lines for the current load (also if
+        /// loading them failed, so nothing is left waiting). False again at the start of the next load and
+        /// at a teardown (<see cref="Initialize"/>, <see cref="DeactivateAll"/>).
+        /// </summary>
+        public static bool AreTieLinesLoaded { get; private set; }
+
+        private static readonly object _tieLinesLock = new object();
+
+        private static List<Action> _runWhenTieLinesLoaded = new List<Action>();
+
+        // Incremented by every reset, so a notification in progress can tell it was torn down.
+        private static int _tieLinesGeneration;
+
+        private static readonly object _allDevicesInitializedLock = new object();
+
+        // Set once AllDevicesInitialized has been raised for the current activation.
+        private static bool _allDevicesInitializedRaised;
 
         private static readonly CCriticalSection DeviceCriticalSection = new CCriticalSection();
 
@@ -52,6 +91,9 @@ namespace PepperDash.Essentials.Core
         public static void Initialize(CrestronControlSystem cs)
         {
             AddDeviceEnabled = true;
+            ResetTieLinesLoaded();
+            ResetAllDevicesInitialized();
+
             CrestronConsole.AddNewConsoleCommand(ListDeviceCommStatuses, "devcommstatus", "Lists the communication status of all devices",
                 ConsoleAccessLevelEnum.AccessOperator);
             CrestronConsole.AddNewConsoleCommand(ListDeviceFeedbacks, "devfb", "Lists current feedbacks",
@@ -75,6 +117,9 @@ namespace PepperDash.Essentials.Core
         /// </summary>
         public static void ActivateAll()
         {
+            // Each activation raises AllDevicesInitialized once its devices have initialized.
+            ResetAllDevicesInitialized();
+
             try
             {
                 OnAllDevicesRegistered();
@@ -142,15 +187,30 @@ namespace PepperDash.Essentials.Core
             }
         }
 
+        // Each device's Initialized is raised on its own thread-pool thread (EssentialsDevice), so two
+        // devices finishing together could both see every device initialized and raise
+        // AllDevicesInitialized twice (#1570). Checked and set under a lock, it's raised once per activation.
         private static void DeviceManager_Initialized(object sender, EventArgs e)
         {
-            var allInitialized = Devices.Values.OfType<EssentialsDevice>().All(d => d.IsInitialized);
-
-            if (allInitialized)
+            lock (_allDevicesInitializedLock)
             {
-                Debug.LogMessage(LogEventLevel.Information, "****All Devices Initialized****");
+                if (_allDevicesInitializedRaised) return;
 
-                OnAllDevicesInitialized();
+                if (!Devices.Values.OfType<EssentialsDevice>().All(d => d.IsInitialized)) return;
+
+                _allDevicesInitializedRaised = true;
+            }
+
+            Debug.LogMessage(LogEventLevel.Information, "****All Devices Initialized****");
+
+            OnAllDevicesInitialized();
+        }
+
+        private static void ResetAllDevicesInitialized()
+        {
+            lock (_allDevicesInitializedLock)
+            {
+                _allDevicesInitializedRaised = false;
             }
         }
 
@@ -186,6 +246,10 @@ namespace PepperDash.Essentials.Core
         /// </summary>
         public static void DeactivateAll()
         {
+            // Reset first: from here on, tie-lines-loaded callbacks that haven't started are skipped
+            // rather than run against devices being deactivated.
+            ResetTieLinesLoaded();
+
             try
             {
                 DeviceCriticalSection.Enter();
@@ -197,6 +261,120 @@ namespace PepperDash.Essentials.Core
             finally
             {
                 DeviceCriticalSection.Leave();
+            }
+        }
+
+        /// <summary>
+        /// Marks the tie lines from config as loaded, raises <see cref="AllTieLinesLoaded"/>, and runs the
+        /// actions waiting in <see cref="RunWhenTieLinesLoaded"/>. A second call in the same load does nothing.
+        /// </summary>
+        /// <remarks>
+        /// <para>For the Essentials control system, which calls it once per load after loading the tie lines
+        /// (including when the config has none), and for test harnesses that stand in for it. Devices
+        /// shouldn't call it: an early call releases every waiter before the tie lines exist.</para>
+        /// <para>Each handler and action that throws is logged and the rest still run. If a teardown
+        /// (<see cref="DeactivateAll"/> or <see cref="Initialize"/>) happens while this runs, the handlers
+        /// and actions not yet started are skipped: they belong to devices that have just been deactivated.</para>
+        /// </remarks>
+        public static void NotifyTieLinesLoaded()
+        {
+            List<Action> waiting;
+            int generation;
+            lock (_tieLinesLock)
+            {
+                if (AreTieLinesLoaded) return;
+
+                AreTieLinesLoaded = true;
+                waiting = _runWhenTieLinesLoaded;
+                _runWhenTieLinesLoaded = new List<Action>();
+                generation = _tieLinesGeneration;
+            }
+
+            var handlers = AllTieLinesLoaded?.GetInvocationList() ?? new Delegate[0];
+            foreach (EventHandler<EventArgs> handler in handlers)
+            {
+                if (!IsTieLinesGeneration(generation)) return;
+                RunTieLinesLoadedCallback(handler, () => handler(null, EventArgs.Empty), "AllTieLinesLoaded handler");
+            }
+
+            foreach (var action in waiting)
+            {
+                if (!IsTieLinesGeneration(generation)) return;
+                RunTieLinesLoadedCallback(action, action, "RunWhenTieLinesLoaded action");
+            }
+        }
+
+        // One failing device's startup callback mustn't stop the others or fail the load, as with activation.
+        // The failure is logged against the subscriber (source).
+        private static void RunTieLinesLoadedCallback(Delegate source, Action invoke, string kind)
+        {
+            try
+            {
+                invoke();
+            }
+            catch (Exception ex)
+            {
+                var method = $"{source.Method.DeclaringType?.FullName}.{source.Method.Name}";
+                const string message = "Error in a tie-lines-loaded callback ({kind:l}, {method:l}); continuing with the rest";
+                if (source.Target is IKeyed device)
+                    Debug.LogMessage(LogEventLevel.Error, ex, device, message, kind, method);
+                else
+                    Debug.LogMessage(LogEventLevel.Error, ex, message, kind, method);
+            }
+        }
+
+        private static bool IsTieLinesGeneration(int generation)
+        {
+            lock (_tieLinesLock)
+            {
+                return _tieLinesGeneration == generation;
+            }
+        }
+
+        /// <summary>
+        /// Runs <paramref name="action"/> once the tie lines from config are loaded: at once if they
+        /// already are, otherwise when the control system has loaded them. Unlike subscribing to
+        /// <see cref="AllTieLinesLoaded"/>, this can't miss a load that happened before the call. Use it
+        /// for anything a device does at startup that routes.
+        /// </summary>
+        /// <remarks>
+        /// <para>The action runs synchronously. If the tie lines are already loaded it runs at once on the
+        /// caller's thread, and an exception goes to the caller. Otherwise it waits, then runs on the
+        /// thread running the load, after the <see cref="AllTieLinesLoaded"/> handlers and in the order the
+        /// waiting actions were added; an exception is then logged and the rest still run. Don't block in it.</para>
+        /// <para>An action still waiting at a teardown (<see cref="Initialize"/> or <see cref="DeactivateAll"/>)
+        /// or at the start of the next load is dropped. There is no way to remove one otherwise.</para>
+        /// </remarks>
+        /// <param name="action">What to run once the tie lines are loaded.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="action"/> is null.</exception>
+        public static void RunWhenTieLinesLoaded(Action action)
+        {
+            if (action == null) throw new ArgumentNullException(nameof(action));
+
+            lock (_tieLinesLock)
+            {
+                if (!AreTieLinesLoaded)
+                {
+                    _runWhenTieLinesLoaded.Add(action);
+                    return;
+                }
+            }
+
+            action();
+        }
+
+        /// <summary>
+        /// Marks the tie lines as not loaded and drops the actions waiting for them. Called at a teardown
+        /// and by the control system at the start of each load, so each load signals once.
+        /// </summary>
+        internal static void ResetTieLinesLoaded()
+        {
+            lock (_tieLinesLock)
+            {
+                AreTieLinesLoaded = false;
+                _runWhenTieLinesLoaded = new List<Action>();
+                // Stops a NotifyTieLinesLoaded that is running from starting any more handlers or actions.
+                _tieLinesGeneration++;
             }
         }
 
