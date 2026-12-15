@@ -274,7 +274,9 @@ namespace PepperDash.Essentials.Core
         /// shouldn't call it: an early call releases every waiter before the tie lines exist.</para>
         /// <para>Each handler and action that throws is logged and the rest still run. If a teardown
         /// (<see cref="DeactivateAll"/> or <see cref="Initialize"/>) happens while this runs, the handlers
-        /// and actions not yet started are skipped: they belong to devices that have just been deactivated.</para>
+        /// and actions not yet started are skipped: they belong to devices that have just been deactivated.
+        /// The check is made before each one, so a teardown on another thread can still overlap the one
+        /// that is running.</para>
         /// </remarks>
         public static void NotifyTieLinesLoaded()
         {
