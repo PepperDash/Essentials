@@ -177,6 +177,14 @@ internal static class IotFeatureFactoryRegistry
                 RatingFeature.FeatureName,
                 d => new RatingFeature(d)
             ),
+
+            // ── Room help (event out, command in) ────────────────────────────────────
+            new IotFeatureFactoryEntry(
+                typeof(IHasHelpRequests),
+                HelpFeature.FeatureName,
+                d => new HelpFeature(d),
+                predicate: HelpFeature.Qualifies
+            ),
         };
 }
 
