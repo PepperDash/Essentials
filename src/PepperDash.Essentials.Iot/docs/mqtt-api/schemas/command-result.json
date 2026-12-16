@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "command.accepted / command.rejected (data)",
+  "description": "The `data` of the processor's answer to a command, on the command's topic plus `/accepted` or `/rejected`. The envelope's `correlationId` is the command's `messageId` (absent only when the command had no valid one). Added in spec 0.5.0.",
+  "type": "object",
+  "required": [
+    "command"
+  ],
+  "properties": {
+    "command": {
+      "type": "string",
+      "description": "The command answered, `{feature}.{command}`."
+    },
+    "deviceKey": {
+      "$ref": "./common.json#/$defs/essentialsKey",
+      "description": "The device the command named, when it named one."
+    },
+    "reason": {
+      "type": "string",
+      "description": "Only on `command.rejected`: why the command did not reach its device."
+    }
+  },
+  "examples": [
+    {
+      "command": "help.respond",
+      "deviceKey": "room-1"
+    },
+    {
+      "command": "help.respond",
+      "deviceKey": "room-1",
+      "reason": "message is required"
+    }
+  ]
+}

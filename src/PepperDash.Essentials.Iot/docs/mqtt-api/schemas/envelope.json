@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Message envelope",
-  "description": "Every event, command, request and response carries these fields; the payload under `data` changes per message type. Shadow documents do not use it. The one event defined so far is `rating.feedback-received`; no command is defined yet.",
+  "description": "Every event, command, request and response carries these fields; the payload under `data` changes per message type. Shadow documents do not use it. Events defined so far: `rating.feedback-received`, `help.requested`. Commands: `help.respond`, answered with `command.accepted` or `command.rejected`.",
   "type": "object",
   "required": [
     "type",
@@ -17,7 +17,7 @@
       "pattern": "^[a-z][a-z0-9-]*\\.[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
       "examples": [
         "rating.feedback-received",
-        "help.acknowledge",
+        "help.respond",
         "command.accepted"
       ]
     },

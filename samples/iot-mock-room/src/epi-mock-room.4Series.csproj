@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<ProjectType>ProgramLibrary</ProjectType>
+	</PropertyGroup>
+	<!-- Laid out like the Essentials plugin template (EssentialsPluginTemplate, src/epi-make-model.4Series.csproj);
+	     shared values are in Directory.Build.props. -->
+	<PropertyGroup>
+		<TargetFramework>net8.0</TargetFramework>
+		<RootNamespace>PepperDash.Essentials.Plugins.MockRoom</RootNamespace>
+		<Deterministic>false</Deterministic>
+		<AssemblyTitle>PepperDash.Essentials.Plugins.MockRoom</AssemblyTitle>
+		<Description>Bench mock: a room that raises session ratings and help requests from the console and receives help answers, to try the Essentials IoT rating and help features.</Description>
+		<GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+		<OutputPath>bin\$(Configuration)\</OutputPath>
+		<PackageId>PepperDash.Essentials.Plugins.MockRoom</PackageId>
+		<PackageTags>crestron 4series essentials plugin</PackageTags>
+	</PropertyGroup>
+
+	<PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
+		<DefineConstants>$(DefineConstants);SERIES4</DefineConstants>
+	</PropertyGroup>
+
+	<!-- The plugin template references the PepperDashEssentials package. The interfaces this mock implements are not in
+	     a released Essentials yet, so it builds against this repository's own source instead (EssentialsSrc, set in
+	     Directory.Build.props to this checkout's src folder): compile only, nothing copied, because the processor
+	     already runs that Essentials. Once the interfaces ship in a release, switch back to
+	       <PackageReference Include="PepperDashEssentials" Version="..."><ExcludeAssets>runtime</ExcludeAssets></PackageReference> -->
+	<ItemGroup>
+		<ProjectReference Include="$(EssentialsSrc)/PepperDash.Essentials.Core/PepperDash.Essentials.Core.csproj">
+			<Private>false</Private>
+			<ExcludeAssets>runtime</ExcludeAssets>
+		</ProjectReference>
+		<!-- Listed so they are compile only as well; otherwise they come in transitively and are copied. -->
+		<ProjectReference Include="$(EssentialsSrc)/PepperDash.Core/PepperDash.Core.csproj">
+			<Private>false</Private>
+			<ExcludeAssets>runtime</ExcludeAssets>
+		</ProjectReference>
+		<ProjectReference Include="$(EssentialsSrc)/PepperDash.Core.Abstractions/PepperDash.Core.Abstractions.csproj">
+			<Private>false</Private>
+			<ExcludeAssets>runtime</ExcludeAssets>
+		</ProjectReference>
+	</ItemGroup>
+
+	<Target Name="RequireEssentialsSrc" BeforeTargets="CollectPackageReferences;ResolveProjectReferences;_CheckForInvalidConfigurationAndPlatform"
+	        Condition="!Exists('$(EssentialsSrc)/PepperDash.Essentials.Core/PepperDash.Essentials.Core.csproj')">
+		<Error Text="EssentialsSrc must be the src folder of an Essentials checkout that has the IoT framework: dotnet build -p:EssentialsSrc=/path/to/Essentials/src" />
+	</Target>
+</Project>

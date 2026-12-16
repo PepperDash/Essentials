@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <Version>0.1.0-local</Version>
+    <InformationalVersion>$(Version)</InformationalVersion>
+    <Authors>PepperDash Technology</Authors>
+    <Company>PepperDash Technology</Company>
+    <Product>Essentials IoT sample: mock room</Product>
+    <Copyright>Copyright © 2026</Copyright>
+    <PackageOutputPath>..\output</PackageOutputPath>
+    <!-- This checkout's src folder. Override with -p:EssentialsSrc=... to build against another checkout. -->
+    <EssentialsSrc Condition="'$(EssentialsSrc)' == ''">$(MSBuildThisFileDirectory)../../../src</EssentialsSrc>
+  </PropertyGroup>
+</Project>

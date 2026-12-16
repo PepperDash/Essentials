@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "help.respond (data)",
+  "description": "The `data` of a `help.respond` command: an answer for a room. The processor hands it to the room with `HelpRequestChannel.ReceiveResponse`, which raises `ResponseReceived`; the room's program shows it. Unknown fields are ignored. Added in spec 0.5.0.",
+  "type": "object",
+  "required": [
+    "deviceKey",
+    "message"
+  ],
+  "properties": {
+    "deviceKey": {
+      "$ref": "./common.json#/$defs/essentialsKey",
+      "description": "The device the answer is for, as in its `help.requested`. Matched ignoring case."
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "The answer. Must not be blank."
+    },
+    "requestId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "The `requestId` of the request it answers. Omit when it answers none in particular."
+    },
+    "from": {
+      "$ref": "./common.json#/$defs/user",
+      "description": "Who answered. The room is given `name`, or `id` when there is no name."
+    }
+  },
+  "examples": [
+    {
+      "deviceKey": "room-1",
+      "message": "A technician is on the way",
+      "requestId": "5b2f7c1e-0a4d-4e3b-8c9f-1d2e3f4a5b6c",
+      "from": {
+        "name": "Support Desk"
+      }
+    },
+    {
+      "deviceKey": "room-1",
+      "message": "The room is booked again at 3 pm"
+    }
+  ]
+}

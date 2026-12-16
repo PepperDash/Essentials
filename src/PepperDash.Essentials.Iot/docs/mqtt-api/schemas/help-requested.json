@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "help.requested (data)",
+  "description": "The `data` of a `help.requested` event: one help request a room made, sent once when it is made. Source: src/PepperDash.Essentials.Iot/Features/HelpFeature.cs; `IHasHelpRequests.HelpRequests` / `HelpRequestChannel.Requested` / `HelpRequestedEventArgs` (src/PepperDash.Essentials.Core/DeviceTypeInterfaces/). Not queued while the processor is offline: a request made then is dropped and logged. Added in spec 0.5.0.",
+  "type": "object",
+  "required": [
+    "deviceKey",
+    "requestId",
+    "requestedAt"
+  ],
+  "properties": {
+    "deviceKey": {
+      "$ref": "./common.json#/$defs/essentialsKey",
+      "description": "The device (usually the room) where help was asked for. A `help.respond` names the same key."
+    },
+    "deviceName": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The device's `Name` in Essentials. Omitted when it has none."
+    },
+    "requestId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "The request's id. An answer quotes it as `requestId`."
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "description": "What the person wrote or chose. Omitted when nothing."
+    },
+    "user": {
+      "$ref": "./common.json#/$defs/user",
+      "description": "Who was signed in (a touchpanel sign-in: `name` only). Omitted when nobody was."
+    },
+    "requestedAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "description": "When the request was made: UTC, whole seconds, invariant culture."
+    }
+  },
+  "examples": [
+    {
+      "deviceKey": "room-1",
+      "deviceName": "Room 1",
+      "requestId": "5b2f7c1e-0a4d-4e3b-8c9f-1d2e3f4a5b6c",
+      "message": "The display will not turn on",
+      "user": {
+        "name": "Example User"
+      },
+      "requestedAt": "2026-12-02T15:04:05Z"
+    },
+    {
+      "deviceKey": "room-1",
+      "deviceName": "Room 1",
+      "requestId": "6c3a8d2f-1b5e-4f4c-9d0a-2e3f4a5b6c7d",
+      "requestedAt": "2026-12-02T15:10:00Z"
+    }
+  ]
+}
