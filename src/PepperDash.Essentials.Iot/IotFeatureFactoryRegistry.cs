@@ -17,10 +17,17 @@ internal sealed class IotFeatureFactoryEntry
     public Type InterfaceType { get; }
 
     /// <summary>
-    /// The feature's name. The processor switches the feature on by listing this key in the <c>iotpush</c> device's
+    /// The feature's name. The processor switches the feature on by naming this key in the <c>iotpush</c> device's
     /// <c>features</c>.
     /// </summary>
     public string FeatureKey { get; }
+
+    /// <summary>
+    /// True (the default): a device-level feature, created only for the device keys the <c>iotpush</c> config's
+    /// <c>features.{key}.devices</c> lists; none listed reports nothing. False: a processor-level feature, on when its
+    /// key is in <c>features</c>, for every device that qualifies (normally just the <c>iotpush</c> device).
+    /// </summary>
+    public bool DeviceScoped { get; }
 
     /// <summary>
     /// Optional additional condition. When <c>null</c> the entry matches any device
@@ -35,8 +42,9 @@ internal sealed class IotFeatureFactoryEntry
     public Func<EssentialsDevice, IotPushConfig, IotFeature> Factory { get; }
 
     /// <summary>
-    /// Optional check run once, after every device has had its features added (<see cref="IotFeatureController.AllDevicesAdded"/>):
-    /// for a feature limited to devices the config lists, to log the listed ones that are not reported.
+    /// Optional check run once, after every device has had its features added (<see cref="IotFeatureController.AllDevicesAdded"/>),
+    /// in place of the framework's own check of the listed devices: for a feature with rules of its own about its list
+    /// (comm-status's slots).
     /// </summary>
     public Action<IotFeatureReview> AfterAllDevices { get; }
 
@@ -60,14 +68,16 @@ internal sealed class IotFeatureFactoryEntry
     /// <param name="shadow">State and desired features: the shadow the feature writes. Give it with
     /// <paramref name="sectionKey"/>, or neither.</param>
     /// <param name="sectionKey">State and desired features: the feature's section of <paramref name="shadow"/>.</param>
+    /// <param name="deviceScoped">False for a processor-level feature; see <see cref="DeviceScoped"/>.</param>
     public IotFeatureFactoryEntry(
         Type interfaceType,
         string featureKey,
         Func<EssentialsDevice, IotFeature> factory,
         Func<EssentialsDevice, bool> predicate = null,
         IotShadow shadow = null,
-        string sectionKey = null)
-        : this(interfaceType, featureKey, Wrap(factory), predicate, shadow, sectionKey)
+        string sectionKey = null,
+        bool deviceScoped = true)
+        : this(interfaceType, featureKey, Wrap(factory), predicate, shadow, sectionKey, deviceScoped: deviceScoped)
     {
     }
 
@@ -79,6 +89,7 @@ internal sealed class IotFeatureFactoryEntry
     /// <paramref name="sectionKey"/>, or neither.</param>
     /// <param name="sectionKey">State and desired features: the feature's section of <paramref name="shadow"/>.</param>
     /// <param name="afterAllDevices">Optional check run once after every device has had its features added.</param>
+    /// <param name="deviceScoped">False for a processor-level feature; see <see cref="DeviceScoped"/>.</param>
     public IotFeatureFactoryEntry(
         Type interfaceType,
         string featureKey,
@@ -86,7 +97,8 @@ internal sealed class IotFeatureFactoryEntry
         Func<EssentialsDevice, bool> predicate = null,
         IotShadow shadow = null,
         string sectionKey = null,
-        Action<IotFeatureReview> afterAllDevices = null)
+        Action<IotFeatureReview> afterAllDevices = null,
+        bool deviceScoped = true)
     {
         IotLimits.RequireName(featureKey, nameof(featureKey));
         InterfaceType = interfaceType ?? throw new ArgumentNullException(nameof(interfaceType));
@@ -94,6 +106,7 @@ internal sealed class IotFeatureFactoryEntry
         Factory = factory ?? throw new ArgumentNullException(nameof(factory));
         Predicate = predicate;
         AfterAllDevices = afterAllDevices;
+        DeviceScoped = deviceScoped;
 
         if ((shadow == null) != (sectionKey == null))
             throw new ArgumentException($"IoT feature '{featureKey}': give both shadow and sectionKey, or neither");
@@ -128,7 +141,8 @@ internal sealed class IotFeatureFactoryEntry
 /// <summary>
 /// Maps device interfaces to IoT features, as <c>MessengerFactoryRegistry</c> does for Mobile Control messengers.
 /// Adding a feature: write the feature class, add its entry here (a state or desired feature names its shadow and
-/// section here too), and add its message to the Essentials IoT MQTT API spec (<c>docs/asyncapi/</c>) in the same PR.
+/// section here too; a processor-level feature sets <c>deviceScoped: false</c>), and add its messages to the Essentials
+/// IoT MQTT API spec (<c>docs/mqtt-api/</c> in this project) in the same PR. The project's README walks through each kind.
 /// </summary>
 internal static class IotFeatureFactoryRegistry
 {
@@ -153,7 +167,8 @@ internal static class IotFeatureFactoryRegistry
                 d => new DebugLevelFeature(d),
                 predicate: DebugLevelFeature.Qualifies,
                 shadow: DebugLevelFeature.FeatureShadow,
-                sectionKey: DebugLevelFeature.Section
+                sectionKey: DebugLevelFeature.Section,
+                deviceScoped: false
             ),
 
             // ── Room events ──────────────────────────────────────────────────────────

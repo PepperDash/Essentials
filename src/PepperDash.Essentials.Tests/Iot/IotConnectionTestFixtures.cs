@@ -164,7 +164,7 @@ internal sealed class LogOwner : IKeyed
 
 internal static class IotConnectionTest
 {
-    public const string ThingName = "dev-e01-ggv2-company-device";
+    public const string ThingName = "test-ggv2-company-device";
     public const string Endpoint = "a1b2c3d4e5f6g7-ats.iot.us-east-1.amazonaws.com";
     public const string CoreHost = "core.site.example";
     public const string Region = "us-east-1";

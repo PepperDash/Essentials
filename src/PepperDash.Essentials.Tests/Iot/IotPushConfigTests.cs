@@ -242,12 +242,21 @@ public class IotPushConfigTests
     }
 
     [Fact]
-    public void Parses_enabled_and_the_features_list()
+    public void Parses_enabled_and_the_features_with_their_devices()
     {
-        var config = JObject.Parse(@"{ ""enabled"": false, ""features"": [ ""comm-status"", ""rating"" ] }").ToObject<IotPushConfig>()!;
+        var config = JObject.Parse(@"{ ""enabled"": false, ""features"": {
+            ""comm-status"": { ""devices"": [ ""display-1"", ""codec-1"" ] },
+            ""rating"": { ""devices"": [ ""room-1"" ] },
+            ""debug-level"": {} } }").ToObject<IotPushConfig>()!;
 
         config.Enabled.Should().BeFalse();
-        config.Features.Should().Equal("comm-status", "rating");
+        config.FeatureNames().Should().Equal("comm-status", "rating", "debug-level");
+        config.DevicesFor("comm-status").Should().Equal("display-1", "codec-1");
+        config.DevicesFor("rating").Should().Equal("room-1");
+        config.DevicesFor("debug-level").Should().BeEmpty();
+        config.DevicesFor("help").Should().BeEmpty();
+        config.ListsDevice("comm-status", "DISPLAY-1").Should().BeTrue("device keys are matched with case ignored");
+        config.ListsDevice("rating", "display-1").Should().BeFalse();
     }
 
     [Fact]
@@ -332,37 +341,41 @@ public class IotPushConfigTests
     public void A_pem_value_anywhere_else_is_a_config_error_naming_its_path()
     {
         var json = DirectJson();
-        json["features"] = new JArray("comm-status", Pem);
+        json["features"] = new JObject { ["comm-status"] = new JObject { ["devices"] = new JArray("display-1", Pem) } };
         json["extra"] = new JObject { ["nested"] = new JArray(new JObject { ["pem"] = Pem }) };
         json["settings"] = new JObject { ["rootCA"] = new JObject { ["file"] = "ca.pem" } };
 
         var problems = Parse(json).Validate();
 
-        problems.Select(p => p.Split(' ')[0]).Should().BeEquivalentTo("features[1]", "extra.nested[0].pem", "settings.rootCA");
+        problems.Select(p => p.Split(' ')[0]).Should().BeEquivalentTo("features.comm-status.devices[1]", "extra.nested[0].pem", "settings.rootCA");
         problems.Should().AllSatisfy(p => p.Should().NotContain(PemBody));
     }
 
     [Fact]
-    public void A_pem_value_in_the_comm_status_devices_is_a_config_error_naming_its_position()
+    public void A_pem_value_or_credential_property_under_a_feature_is_a_config_error_naming_its_path()
     {
         var json = DirectJson();
-        json["commStatusDevices"] = new JArray("display-1", Pem);
+        json["features"] = new JObject
+        {
+            ["rating"] = new JObject { ["devices"] = new JArray("room-1"), ["privateKey"] = "x" },
+            [Pem] = new JObject(),
+        };
 
         var problems = Parse(json).Validate();
 
-        problems.Should().ContainSingle().Which.Should().StartWith("commStatusDevices[1] holds a certificate or key")
-            .And.NotContain(PemBody);
+        problems.Select(p => p.Split(' ')[0]).Should().BeEquivalentTo("features.rating.privateKey", "features");
+        problems.Should().AllSatisfy(p => p.Should().NotContain(PemBody));
     }
 
     [Fact]
     public void The_comm_status_devices_are_read_in_order()
     {
         var json = DirectJson();
-        json["commStatusDevices"] = new JArray("display-1", "codec-1");
+        json["features"] = new JObject { ["comm-status"] = new JObject { ["devices"] = new JArray("display-1", "codec-1") } };
 
         var config = Parse(json);
 
-        config.CommStatusDevices.Should().Equal("display-1", "codec-1");
+        config.DevicesFor("comm-status").Should().Equal("display-1", "codec-1");
         config.Validate().Should().BeEmpty();
     }
 
@@ -475,7 +488,7 @@ public sealed class IotConfigCertificateLogTests : IDisposable
     {
         var properties = JObject.FromObject(Direct());
         properties["thingName"] = PrivateKeyPem;
-        properties["features"] = new JArray("rating");
+        properties["features"] = new JObject { ["rating"] = new JObject { ["devices"] = new JArray("room-1") } };
 
         _device = new IotPushDevice("iot", "AWS IoT", properties.ToObject<IotPushConfig>()!, () => null!,
             new FakeBroker().Create, (d, t) => Task.CompletedTask, new Secrets(rootCa: CaPem).Read);

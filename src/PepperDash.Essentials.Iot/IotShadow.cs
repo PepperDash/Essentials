@@ -9,10 +9,18 @@ namespace PepperDash.Essentials.Iot;
 /// list in its own class; nothing outside this assembly can name, pass or create a shadow. A new shadow is added here,
 /// with the feature that needs it and its entry in the Essentials IoT MQTT API spec, in the same PR.
 /// </summary>
+/// <remarks>
+/// Naming rule: a feature's shadow is <c>essentials-{feature}</c>. When one feature's data can outgrow the 8 KB
+/// shadow limit, the feature is declared as paged and its extra pages are <c>essentials-{feature}-2</c>,
+/// <c>essentials-{feature}-3</c> and so on, each listed here; no other feature writes them. (Paging is not built yet:
+/// no feature needs it.) Portal keeps a matching list, so adding a shadow is a change on both sides.
+/// <c>essentials-push</c>, the first shadow, keeps its name: it holds <c>comm-status</c> and
+/// <c>debug-level</c>.
+/// </remarks>
 internal sealed class IotShadow
 {
     /// <summary>
-    /// <c>essentials-push</c>: device comm status and identity (spec 0.1.0).
+    /// <c>essentials-push</c>: device comm status and identity (see the MQTT API spec).
     /// </summary>
     public static readonly IotShadow EssentialsPush = new IotShadow("essentials-push");
 
@@ -107,10 +115,24 @@ internal static class IotTopics
         $"essentials/v1/{thingName}/evt/{feature}/{eventName}";
 
     /// <summary>
-    /// Whether the processor may publish to <paramref name="topic"/>: <c>update</c> or <c>get</c> of a listed shadow,
-    /// or an event of one of <paramref name="eventFeatureKeys"/>.
+    /// <c>essentials/v1/{thing}/cmd/{feature}/{command}</c>: where the cloud sends a command. The processor subscribes.
     /// </summary>
-    public static bool IsPublishAllowed(string thingName, string topic, ICollection<string> eventFeatureKeys)
+    public static string Command(string thingName, string feature, string command) =>
+        $"essentials/v1/{thingName}/cmd/{feature}/{command}";
+
+    /// <summary>
+    /// <c>essentials/v1/{thing}/cmd/{feature}/{command}/accepted</c> or <c>.../rejected</c>: where the processor
+    /// answers a command.
+    /// </summary>
+    public static string CommandReply(string thingName, string feature, string command, bool accepted) =>
+        $"{Command(thingName, feature, command)}/{(accepted ? "accepted" : "rejected")}";
+
+    /// <summary>
+    /// Whether the processor may publish to <paramref name="topic"/>: <c>update</c> or <c>get</c> of a listed shadow,
+    /// an event of one of <paramref name="featureKeys"/>, or the <c>accepted</c> or <c>rejected</c> reply to a command
+    /// of one of them. Never a command itself.
+    /// </summary>
+    public static bool IsPublishAllowed(string thingName, string topic, ICollection<string> featureKeys)
     {
         if (topic == null || !IotLimits.IsValidThingName(thingName)) return false;
 
@@ -121,23 +143,39 @@ internal static class IotTopics
                 return true;
         }
 
-        var prefix = $"essentials/v1/{thingName}/evt/";
-        if (!topic.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        var evt = FeatureTopicParts(thingName, topic, "evt", featureKeys);
+        if (evt != null) return evt.Length == 2;
 
-        var parts = topic.Substring(prefix.Length).Split('/');
-        return parts.Length == 2
-            && eventFeatureKeys != null && eventFeatureKeys.Contains(parts[0])
-            && IotLimits.IsValidName(parts[1]);
+        var cmd = FeatureTopicParts(thingName, topic, "cmd", featureKeys);
+        return cmd != null && cmd.Length == 3 && (cmd[2] == "accepted" || cmd[2] == "rejected");
     }
 
     /// <summary>
-    /// Whether the processor may subscribe to <paramref name="topic"/>: one of <see cref="Inbound"/> of a listed shadow.
+    /// Whether the processor may subscribe to <paramref name="topic"/>: one of <see cref="Inbound"/> of a listed
+    /// shadow, or a command of one of <paramref name="featureKeys"/> (one exact topic per command, never a wildcard).
     /// </summary>
-    public static bool IsSubscribeAllowed(string thingName, string topic)
+    public static bool IsSubscribeAllowed(string thingName, string topic, ICollection<string> featureKeys = null)
     {
         if (topic == null || !IotLimits.IsValidThingName(thingName)) return false;
 
-        return IotShadow.All.Any(shadow => Inbound.Any(which => topic == Shadow(thingName, shadow, which)));
+        if (IotShadow.All.Any(shadow => Inbound.Any(which => topic == Shadow(thingName, shadow, which)))) return true;
+
+        var cmd = FeatureTopicParts(thingName, topic, "cmd", featureKeys);
+        return cmd != null && cmd.Length == 2;
+    }
+
+    /// <summary>
+    /// The segments after <c>essentials/v1/{thing}/{kind}/</c> when the first is one of <paramref name="featureKeys"/>
+    /// and every one is a valid name (so no wildcard); otherwise null.
+    /// </summary>
+    private static string[] FeatureTopicParts(string thingName, string topic, string kind, ICollection<string> featureKeys)
+    {
+        var prefix = $"essentials/v1/{thingName}/{kind}/";
+        if (featureKeys == null || !topic.StartsWith(prefix, StringComparison.Ordinal)) return null;
+
+        var parts = topic.Substring(prefix.Length).Split('/');
+        if (!featureKeys.Contains(parts[0]) || !parts.All(IotLimits.IsValidName)) return null;
+        return parts;
     }
 
     private static string Suffix(IotShadowTopic which)

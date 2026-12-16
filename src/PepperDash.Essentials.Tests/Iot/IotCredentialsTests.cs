@@ -381,7 +381,7 @@ public class IotStatusTests : IDisposable
     public void ShowsModeConnectionThingFeaturesAndCounters_AndNoSecret()
     {
         var config = Direct();
-        config.Features = new List<string> { "no-such-feature" };
+        config.Features = new Dictionary<string, IotFeatureSettings> { ["no-such-feature"] = new() };
         var device = Make(config);
 
         var before = device.Status();

@@ -277,9 +277,8 @@ public class IotDesiredFeatureTests
     [Fact]
     public void ByDefault_InboundIsHandledOffTheReceiveThread_InArrivalOrder()
     {
-        var configs = new[] { IotTest.Config("dev1", null) };
-        var controller = new IotFeatureController("iot", _sink, new[] { "level" }, new[] { IotTest.LevelEntry },
-            key => configs.FirstOrDefault(c => c.Key == key)!, TimeSpan.FromHours(1), () => IotTest.Now);
+        var controller = new IotFeatureController("iot", _sink, IotTest.Features(new[] { "level" }, new[] { "dev1" }),
+            new[] { IotTest.LevelEntry }, TimeSpan.FromHours(1), () => IotTest.Now);
         var device = new LevelDevice("dev1");
         controller.AddFeaturesForDevice(device);
         var feature = (LevelDesiredFeature)controller.Features.Single();

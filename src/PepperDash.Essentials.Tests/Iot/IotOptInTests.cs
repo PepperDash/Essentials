@@ -17,8 +17,7 @@ namespace PepperDash.Essentials.Tests.Iot;
 
 /// <summary>
 /// IoT is opt-in per processor. With the iotpush device's enabled false, or no iotpush device at all, nothing
-/// connects and no feature is created, devices that have IoT enabled are skipped with one information line, and
-/// nothing throws.
+/// connects and no feature is created, even for devices its features name, and nothing throws.
 /// </summary>
 // Serialized with the other tests that replace the global logger or use DeviceManager.
 [Collection(GlobalRoutingStateCollection.Name)]
@@ -60,17 +59,19 @@ public sealed class IotOptInTests : IDisposable
         _added.Add(device);
     }
 
-    private static DeviceConfig WithIot(string key, object? iot) => IotTest.Config(key, iot);
-
     [Fact]
-    public void IotpushDisabled_WithDevicesThatHaveIotEnabled_NothingConnects_NoFeatures_OneInformationLine()
+    public void IotpushDisabled_WithFeaturesAndDevicesListed_NothingConnects_NoFeatures_OneInformationLine()
     {
         var broker = new FakeBroker().Succeed();
         var store = new Secrets(rootCa: CaPem);
         var config = new JObject
         {
             ["enabled"] = false,
-            ["features"] = new JArray("reading"),
+            ["features"] = new JObject
+            {
+                ["comm-status"] = new JObject { ["devices"] = new JArray("iot-off-test-dev", "iot-off-test-dev2") },
+                ["debug-level"] = new JObject(),
+            },
             ["mode"] = "not-a-mode",
         }.ToObject<IotPushConfig>()!;
         DeviceManager.Initialize(null!);
@@ -100,26 +101,6 @@ public sealed class IotOptInTests : IDisposable
     }
 
     [Fact]
-    public void NoIotpushDevice_DevicesThatHaveIotEnabled_AreSkippedWithOneInformationLine()
-    {
-        IotDeviceSettings.ResetOffLogged();
-        var dev1 = new ReadingDevice("iot-none-dev1");
-        var dev2 = new ReadingDevice("iot-none-dev2");
-        var dev3 = new ReadingDevice("iot-none-dev3");
-
-        var act = () =>
-        {
-            IotDeviceSettings.NoteNoController(dev3, WithIot("iot-none-dev3", IotTest.Off));
-            IotDeviceSettings.NoteNoController(dev1, WithIot("iot-none-dev1", new { enabled = true }));
-            IotDeviceSettings.NoteNoController(dev2, WithIot("iot-none-dev2", new { }));
-        };
-
-        act.Should().NotThrow();
-        var lines = new[] { "iot-none-dev1", "iot-none-dev2", "iot-none-dev3" }.SelectMany(Information).ToList();
-        lines.Should().ContainSingle().Which.RenderMessage().Should().Contain("there is no iotpush device");
-    }
-
-    [Fact]
     public void NoIotpushDevice_ActivatingADevice_CreatesNothingAndDoesNotThrow()
     {
         DeviceManager.Initialize(null!);
@@ -129,22 +110,5 @@ public sealed class IotOptInTests : IDisposable
         var act = () => device.Activate();
 
         act.Should().NotThrow();
-    }
-
-    [Theory]
-    [InlineData(null, false)]
-    [InlineData("{}", true)]
-    [InlineData("{\"enabled\":true}", true)]
-    [InlineData("{\"enabled\":null}", true)]
-    [InlineData("{\"enabled\":false}", false)]
-    public void HasIotEnabled_ReadsTheDevicesIotSection(string? iot, bool expected)
-    {
-        var config = new DeviceConfig
-        {
-            Key = "d",
-            Properties = iot == null ? new JObject() : new JObject { ["iot"] = JObject.Parse(iot) },
-        };
-
-        IotDeviceSettings.HasIotEnabled(config).Should().Be(expected);
     }
 }

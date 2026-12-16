@@ -13,7 +13,8 @@ using PepperDash.Essentials.Core.DeviceTypeInterfaces;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// Creates, for each device, the features the processor switches on that the device qualifies for, from
+/// Creates, for each device, the features the <c>iotpush</c> config's <c>features</c> switches on for it (a
+/// device-level feature only for the device keys it lists) that the device qualifies for, from
 /// <see cref="IotFeatureFactoryRegistry"/>, and carries
 /// their data to the sink: state through one <see cref="IotShadowWriter"/> per shadow in use, events in the spec
 /// envelope. For each shadow in use it subscribes to the shadow's replies and deltas, sends an empty <c>get</c> at
@@ -36,7 +37,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     private readonly IReadOnlyList<IotFeatureFactoryEntry> _entries;
 
     /// <summary>
-    /// The registry entries the processor switches on in its <c>features</c> list.
+    /// The registry entries the processor switches on in its <c>features</c>.
     /// </summary>
     private readonly IReadOnlyList<IotFeatureFactoryEntry> _enabled;
 
@@ -45,15 +46,14 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     /// deleted from the cloud copy at connect.
     /// </summary>
     private readonly IReadOnlyList<IotFeatureFactoryEntry> _switchedOff;
-    private readonly Func<string, DeviceConfig> _getDeviceConfig;
     private readonly IotPushConfig _config;
 
     /// <summary>
-    /// Every device handed to <see cref="AddFeaturesForDevice"/>, by key (case ignored), and whether its config drops it
-    /// from IoT. For <see cref="AllDevicesAdded"/>.
+    /// Every device handed to <see cref="AddFeaturesForDevice"/>, by key (case ignored). For
+    /// <see cref="AllDevicesAdded"/>.
     /// </summary>
-    private readonly Dictionary<string, (EssentialsDevice Device, bool OptedOut)> _seen =
-        new Dictionary<string, (EssentialsDevice, bool)>(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, EssentialsDevice> _seen =
+        new Dictionary<string, EssentialsDevice>(StringComparer.OrdinalIgnoreCase);
     private readonly Func<DateTime> _utcNow;
     private readonly TimeSpan _coalesceWindow;
     private readonly object _lock = new object();
@@ -75,6 +75,20 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     /// </summary>
     private readonly Dictionary<string, (IotShadow Shadow, IotShadowTopic Which)> _inboundTopics =
         new Dictionary<string, (IotShadow, IotShadowTopic)>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The command topics subscribed to, to tell which feature and command a message is for.
+    /// </summary>
+    private readonly Dictionary<string, (string Feature, string Command)> _commandTopics =
+        new Dictionary<string, (string, string)>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The <c>messageId</c>s of the most recent commands handled, oldest first, so a QoS 1 duplicate is not applied
+    /// twice.
+    /// </summary>
+    private readonly LinkedList<string> _recentCommandIds = new LinkedList<string>();
+    private readonly HashSet<string> _recentCommandIdSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private const int RecentCommandIdCount = 100;
 
     private readonly Action<Action> _dispatchInbound;
     private readonly object _inboundLock = new object();
@@ -103,32 +117,27 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
 
     /// <param name="key">Key used in log lines, normally the <c>iotpush</c> device's key.</param>
     /// <param name="sink">The connection.</param>
-    /// <param name="enabledFeatures">The processor's <c>features</c> list: the feature keys to create for devices.</param>
+    /// <param name="config">The <c>iotpush</c> device's config: its <c>features</c> say which features are on and, for
+    /// a device-level feature, for which devices. It is also handed to each feature factory. Null: nothing is on.</param>
     /// <param name="entries">The feature registry. Defaults to <see cref="IotFeatureFactoryRegistry.Entries"/>.</param>
-    /// <param name="getDeviceConfig">Finds a device's config by key. Defaults to the loaded Essentials config.</param>
     /// <param name="coalesceWindow">Defaults to <see cref="DefaultCoalesceWindow"/>.</param>
     /// <param name="utcNow">Clock for event timestamps. Defaults to <see cref="DateTime.UtcNow"/>.</param>
     /// <param name="dispatchInbound">Runs the handling of each inbound message. Defaults to one at a time, in order,
     /// off the connection's receive thread. Tests pass one that runs it at once.</param>
-    /// <param name="config">The <c>iotpush</c> device's config, handed to each feature factory. Defaults to an empty
-    /// one.</param>
     public IotFeatureController(
         string key,
         IIotSink sink,
-        IEnumerable<string> enabledFeatures,
+        IotPushConfig config,
         IEnumerable<IotFeatureFactoryEntry> entries = null,
-        Func<string, DeviceConfig> getDeviceConfig = null,
         TimeSpan? coalesceWindow = null,
         Func<DateTime> utcNow = null,
-        Action<Action> dispatchInbound = null,
-        IotPushConfig config = null)
+        Action<Action> dispatchInbound = null)
     {
         Key = key;
         _config = config ?? new IotPushConfig();
         if (sink == null) throw new ArgumentNullException(nameof(sink));
         _entries = (entries ?? IotFeatureFactoryRegistry.Entries).ToList();
         _sink = new IotTopicGuard(sink, this, _entries.Select(e => e.FeatureKey));
-        _getDeviceConfig = getDeviceConfig ?? IotDeviceConfig.FindLoaded;
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
         _coalesceWindow = coalesceWindow ?? DefaultCoalesceWindow;
         _dispatchInbound = dispatchInbound ?? InOrder;
@@ -137,10 +146,21 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         if (duplicate != null)
             throw new ArgumentException($"IoT feature key '{duplicate.Key}' is registered more than once", nameof(entries));
 
-        var listed = new HashSet<string>(enabledFeatures ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
+        var listed = new HashSet<string>(_config.FeatureNames(), StringComparer.Ordinal);
         _enabled = _entries.Where(e => listed.Contains(e.FeatureKey)).ToList();
         foreach (var unknown in listed.Where(f => _entries.All(e => e.FeatureKey != f)))
-            this.LogWarning("IoT feature {feature} in the iotpush features list does not exist; ignored", unknown);
+            this.LogWarning("IoT feature {feature} in the iotpush features does not exist; ignored", unknown);
+
+        foreach (var entry in _enabled)
+        {
+            var devices = _config.DevicesFor(entry.FeatureKey);
+            if (entry.DeviceScoped && devices.Count == 0)
+                this.LogWarning("IoT feature {feature} is on, but features.{feature}.devices in the iotpush config lists " +
+                    "no device; no device is reported", entry.FeatureKey, entry.FeatureKey);
+            else if (!entry.DeviceScoped && devices.Count > 0)
+                this.LogWarning("IoT feature {feature} is a processor-level feature; its devices list is ignored",
+                    entry.FeatureKey);
+        }
 
         // A section an enabled feature also declares is that feature's: never deleted for the one switched off.
         _switchedOff = _entries
@@ -171,28 +191,13 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
 
         if (_enabled.Count == 0) return;
 
-        IotDeviceConfig settings;
-        try
-        {
-            settings = IotDeviceConfig.From(_getDeviceConfig(device.Key));
-        }
-        catch (Exception ex)
-        {
-            this.LogError(ex, "IoT settings of {device} could not be read; nothing reported for it", device.Key);
-            lock (_lock) _seen[device.Key] = (device, true);
-            return;
-        }
-
-        lock (_lock) _seen[device.Key] = (device, !settings.Enabled);
-
-        if (!settings.Enabled)
-        {
-            this.LogDebug("IoT: {device} has iot.enabled false; not reported", device.Key);
-            return;
-        }
+        lock (_lock) _seen[device.Key] = device;
 
         foreach (var entry in _enabled)
         {
+            // Only the devices the config names; the ones it names that are not reported are logged after all devices.
+            if (entry.DeviceScoped && !_config.ListsDevice(entry.FeatureKey, device.Key)) continue;
+
             // Most devices don't implement most interfaces: not qualifying is normal, not worth a log line.
             if (entry.Matches(device)) AddFeature(entry, device);
         }
@@ -292,6 +297,9 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         // The first feature on a shadow: subscribe to its replies and deltas, now and at every connect.
         if (newShadow != null) UseShadow(newShadow);
 
+        // A command feature: subscribe to each of its command topics, once per topic, now and at every connect.
+        if (feature is IotCommandFeature commands) UseCommands(commands);
+
         // Added after the connection came up: send its state now rather than at the next connect.
         if (feature is IotStateFeature added && _sink.IsConnected)
         {
@@ -330,6 +338,38 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         }
 
         if (_sink.IsConnected) SendGet(shadow);
+    }
+
+    /// <summary>
+    /// Subscribes to the topic of each command <paramref name="feature"/> declares, unless already subscribed for
+    /// another device with the same feature.
+    /// </summary>
+    private void UseCommands(IotCommandFeature feature)
+    {
+        if (!IotLimits.IsValidThingName(_sink.ThingName))
+        {
+            this.LogError("IoT cannot subscribe to the commands of {feature}: the iotpush thingName cannot be used in a topic",
+                feature.FeatureKey);
+            return;
+        }
+
+        foreach (var command in feature.CommandNames)
+        {
+            var topic = IotTopics.Command(_sink.ThingName, feature.FeatureKey, command);
+            var problem = IotLimits.CheckTopic(IotTopics.CommandReply(_sink.ThingName, feature.FeatureKey, command, false));
+            if (problem != null)
+            {
+                this.LogError("IoT command {feature}.{command} not subscribed: {problem}", feature.FeatureKey, command, problem);
+                continue;
+            }
+
+            lock (_lock)
+            {
+                if (_commandTopics.ContainsKey(topic)) continue;
+                _commandTopics[topic] = (feature.FeatureKey, command);
+            }
+            _sink.Subscribe(topic);
+        }
     }
 
     private IReadOnlyList<IotShadow> ShadowsInUse()
@@ -407,16 +447,31 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
 
     /// <summary>
     /// Runs once every device has had its features added (from the <c>iotpush</c> device's initialization, which comes
-    /// after every device's activation): each enabled feature's <see cref="IotFeatureFactoryEntry.AfterAllDevices"/>
-    /// check, such as the warnings for devices a feature's list names that are not reported.
+    /// after every device's activation): for each enabled device-level feature, a warning for each device its list
+    /// names that is not reported, and why (no such device, or it does not qualify). A feature with its own
+    /// <see cref="IotFeatureFactoryEntry.AfterAllDevices"/> check runs that instead.
     /// </summary>
     public void AllDevicesAdded()
     {
-        foreach (var entry in _enabled.Where(e => e.AfterAllDevices != null))
+        foreach (var entry in _enabled)
         {
             try
             {
-                entry.AfterAllDevices(new IotFeatureReview(_config, this, key => WhyNotReported(entry, key)));
+                if (entry.AfterAllDevices != null)
+                {
+                    entry.AfterAllDevices(new IotFeatureReview(_config, this, key => WhyNotReported(entry, key)));
+                    continue;
+                }
+
+                if (!entry.DeviceScoped) continue;
+
+                foreach (var key in _config.DevicesFor(entry.FeatureKey).Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    var why = WhyNotReported(entry, key);
+                    if (why != null)
+                        this.LogWarning("IoT {feature}: {device} is listed but not reported: {reason}",
+                            entry.FeatureKey, key, why);
+                }
             }
             catch (Exception ex)
             {
@@ -440,9 +495,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
 
             if (!_seen.TryGetValue(deviceKey, out var seen))
                 return "no Essentials device with that key reached IoT (no such device in the config, or it failed to activate)";
-            if (seen.OptedOut)
-                return "its config drops it from IoT (iot.enabled is false, or its iot settings could not be read)";
-            if (!entry.Matches(seen.Device))
+            if (!entry.Matches(seen))
                 return $"it does not qualify for {entry.FeatureKey}";
             return "its feature could not be created (see the log)";
         }
@@ -523,12 +576,21 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     }
 
     /// <summary>
-    /// Handles one message on a shadow's inbound topic.
+    /// Handles one message on a shadow's inbound topic or a command topic.
     /// </summary>
     internal void HandleInbound(IotInboundMessage message)
     {
         try
         {
+            (string Feature, string Command) command;
+            bool isCommand;
+            lock (_lock) isCommand = _commandTopics.TryGetValue(message.Topic ?? "", out command);
+            if (isCommand)
+            {
+                HandleCommand(command.Feature, command.Command, message.Payload);
+                return;
+            }
+
             (IotShadow Shadow, IotShadowTopic Which) target;
             lock (_lock)
             {
@@ -585,6 +647,162 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         catch (Exception ex)
         {
             this.LogError(ex, "IoT message on {topic} could not be handled", message?.Topic);
+        }
+    }
+
+    /// <summary>
+    /// Handles one command: checks the envelope, finds the feature for the device the data's <c>deviceKey</c> names,
+    /// lets it validate and apply the data, and answers on <c>accepted</c> or <c>rejected</c> with
+    /// <c>correlationId</c> = the command's <c>messageId</c>. A repeat of a recent <c>messageId</c> (a QoS 1
+    /// duplicate) is ignored and not answered again.
+    /// </summary>
+    private void HandleCommand(string featureKey, string command, string payload)
+    {
+        var name = $"{featureKey}.{command}";
+        var envelope = IotJson.ParseInbound(payload, out var problem);
+        if (envelope == null)
+        {
+            RejectCommand(featureKey, command, null, null, $"not a readable message: {problem}");
+            return;
+        }
+
+        var messageId = (envelope["messageId"] as JValue)?.Value as string;
+        if (messageId == null || !Guid.TryParse(messageId, out _))
+        {
+            RejectCommand(featureKey, command, null, null, "messageId must be a UUID");
+            return;
+        }
+
+        if (!RememberCommandId(messageId))
+        {
+            this.LogDebug("IoT command {command} {messageId} ignored: already handled", name, messageId);
+            Counters.Ignored();
+            return;
+        }
+
+        var type = (envelope["type"] as JValue)?.Value as string;
+        if (type != name)
+        {
+            RejectCommand(featureKey, command, messageId, null, $"type must be {name}");
+            return;
+        }
+
+        var data = envelope["data"] as JObject;
+        if (data == null)
+        {
+            RejectCommand(featureKey, command, messageId, null, "data must be an object");
+            return;
+        }
+
+        var deviceKey = (data["deviceKey"] as JValue)?.Value as string;
+        if (string.IsNullOrWhiteSpace(deviceKey))
+        {
+            RejectCommand(featureKey, command, messageId, null, "data.deviceKey is required");
+            return;
+        }
+
+        var feature = Features.OfType<IotCommandFeature>().FirstOrDefault(f => f.FeatureKey == featureKey
+            && string.Equals(f.Device.Key, deviceKey, StringComparison.OrdinalIgnoreCase));
+        if (feature == null)
+        {
+            RejectCommand(featureKey, command, messageId, deviceKey, $"no device '{deviceKey}' has feature {featureKey}");
+            return;
+        }
+
+        var declared = feature.SchemaVersionOf(command);
+        var schemaVersion = (envelope["schemaVersion"] as JValue)?.Value as string;
+        if (!IotLimits.IsValidVersion(schemaVersion) || Major(schemaVersion) != Major(declared))
+        {
+            RejectCommand(featureKey, command, messageId, deviceKey,
+                $"schemaVersion '{schemaVersion}' is not supported; this processor understands {declared}");
+            return;
+        }
+
+        string refused;
+        try
+        {
+            refused = feature.HandleCommand(command, data);
+        }
+        catch (Exception ex)
+        {
+            this.LogError(ex, "IoT feature {key} failed to apply command {command}", feature.Key, name);
+            RejectCommand(featureKey, command, messageId, deviceKey, "the processor failed to apply it");
+            return;
+        }
+
+        if (refused != null)
+        {
+            RejectCommand(featureKey, command, messageId, deviceKey, refused);
+            return;
+        }
+
+        this.LogInformation("IoT command {command} {messageId} applied for {device}", name, messageId, feature.Device.Key);
+        Counters.CommandAccepted();
+        ReplyToCommand(featureKey, command, true, messageId, deviceKey, null);
+    }
+
+    private void RejectCommand(string featureKey, string command, string messageId, string deviceKey, string reason)
+    {
+        this.LogWarning("IoT command {feature}.{command} {messageId} rejected: {reason}", featureKey, command,
+            messageId ?? "(no messageId)", reason);
+        Counters.CommandRejected();
+        ReplyToCommand(featureKey, command, false, messageId, deviceKey, reason);
+    }
+
+    /// <summary>
+    /// Publishes <c>command.accepted</c> or <c>command.rejected</c> in the envelope on the command's reply topic.
+    /// </summary>
+    private void ReplyToCommand(string featureKey, string command, bool accepted, string messageId, string deviceKey,
+        string reason)
+    {
+        var data = new JObject { ["command"] = $"{featureKey}.{command}" };
+        if (deviceKey != null) data["deviceKey"] = deviceKey;
+        if (reason != null) data["reason"] = reason;
+
+        var envelope = new JObject
+        {
+            ["type"] = accepted ? "command.accepted" : "command.rejected",
+            ["schemaVersion"] = CommandReplySchemaVersion,
+            ["messageId"] = Guid.NewGuid().ToString(),
+            ["timestamp"] = IotTime.ToMilliseconds(_utcNow()),
+        };
+        if (messageId != null) envelope["correlationId"] = messageId;
+        envelope["data"] = data;
+
+        try
+        {
+            _sink.Publish(IotTopics.CommandReply(_sink.ThingName, featureKey, command, accepted),
+                IotJson.Compact(envelope), IotLimits.Qos);
+        }
+        catch (Exception ex)
+        {
+            this.LogError(ex, "IoT reply to command {feature}.{command} failed to publish", featureKey, command);
+        }
+    }
+
+    /// <summary>
+    /// <c>schemaVersion</c> of the <c>command.accepted</c> and <c>command.rejected</c> replies.
+    /// </summary>
+    internal const string CommandReplySchemaVersion = "1.0";
+
+    private static string Major(string version) => version?.Split('.')[0];
+
+    /// <summary>
+    /// Adds <paramref name="messageId"/> to the recent command ids. False when it was already there.
+    /// </summary>
+    private bool RememberCommandId(string messageId)
+    {
+        lock (_lock)
+        {
+            if (!_recentCommandIdSet.Add(messageId)) return false;
+
+            _recentCommandIds.AddLast(messageId);
+            if (_recentCommandIds.Count > RecentCommandIdCount)
+            {
+                _recentCommandIdSet.Remove(_recentCommandIds.First.Value);
+                _recentCommandIds.RemoveFirst();
+            }
+            return true;
         }
     }
 

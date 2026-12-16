@@ -55,29 +55,57 @@ public class IotPushConfig
 
     /// <summary>
     /// IoT for the whole processor. False: nothing connects, no feature is created and no device is reported, and
-    /// nothing else in the config needs to be valid. Default true.
+    /// nothing else in the config needs to be valid. Default true: adding the <c>iotpush</c> device is the opt-in, and
+    /// what it reports is only what <see cref="Features"/> names.
     /// </summary>
     [JsonProperty("enabled")]
     public bool Enabled { get; set; } = true;
 
     /// <summary>
-    /// The features this processor reports, by feature key. Every device that qualifies for a listed feature is
-    /// reported by it, unless the device sets <c>iot.enabled</c> to false; <c>comm-status</c> reports only the devices
-    /// <see cref="CommStatusDevices"/> lists. An unknown key is logged and ignored.
+    /// The one place that says what this processor reports, by feature key. Nothing is reported unless it is named
+    /// here: a feature that is not a key here is off, and a device-level feature reports only the device keys its
+    /// <see cref="IotFeatureSettings.Devices"/> lists. A device-level feature with no devices reports nothing (logged).
+    /// A processor-level feature (such as <c>debug-level</c>) is on when its key is here, with <c>{}</c>. An unknown
+    /// key is logged and ignored. Keys are matched exactly; device keys with case ignored, as Essentials matches them.
     /// </summary>
+    /// <example>
+    /// <code>
+    /// "features": {
+    ///     "comm-status": { "devices": ["display-1", "codec-1"] },
+    ///     "rating": { "devices": ["room-1"] },
+    ///     "debug-level": {}
+    /// }
+    /// </code>
+    /// </example>
     [JsonProperty("features")]
-    public List<string> Features { get; set; } = new List<string>();
+    public Dictionary<string, IotFeatureSettings> Features { get; set; } =
+        new Dictionary<string, IotFeatureSettings>(StringComparer.Ordinal);
 
     /// <summary>
-    /// Feature <c>comm-status</c>: the device keys it reports, in order. The first is reported under
-    /// <c>devices.d1</c>, the second under <c>devices.d2</c>, up to <see cref="CommStatusFeature.MaxDevices"/>
-    /// (<c>d16</c>), so every processor writes the same paths. A device not listed is not reported. Keys are matched
-    /// with case ignored, as Essentials matches device keys. A key that names no device, or a device that does not
-    /// qualify, leaves its slot empty and is logged as a warning, as is a key past the sixteenth (ignored) or a key
-    /// listed twice (only its first slot is written).
+    /// The features <see cref="Features"/> names, by key. Empty when there are none.
     /// </summary>
-    [JsonProperty("commStatusDevices")]
-    public List<string> CommStatusDevices { get; set; } = new List<string>();
+    public IReadOnlyList<string> FeatureNames() =>
+        Features == null ? new List<string>() : Features.Keys.Where(k => k != null).ToList();
+
+    /// <summary>
+    /// The device keys <see cref="Features"/> lists for <paramref name="featureKey"/>, in order. Empty when the feature
+    /// is not named or lists no devices.
+    /// </summary>
+    public IReadOnlyList<string> DevicesFor(string featureKey)
+    {
+        if (featureKey == null || Features == null || !Features.TryGetValue(featureKey, out var settings))
+            return new List<string>();
+
+        return settings?.Devices?.Where(d => d != null).ToList() ?? new List<string>();
+    }
+
+    /// <summary>
+    /// Whether <see cref="Features"/> lists <paramref name="deviceKey"/> for <paramref name="featureKey"/> (case
+    /// ignored).
+    /// </summary>
+    public bool ListsDevice(string featureKey, string deviceKey) =>
+        !string.IsNullOrEmpty(deviceKey)
+        && DevicesFor(featureKey).Any(d => string.Equals(d, deviceKey, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The processor's AWS IoT thing name, <c>{env}-ggv2-{companyId}-{deviceId}</c>. Always the MQTT client ID too:
@@ -238,14 +266,27 @@ public class IotPushConfig
 
         if (Features != null)
         {
-            for (var i = 0; i < Features.Count; i++)
-                if (LooksLikePem(Features[i])) found.Add($"features[{i}]");
-        }
+            foreach (var feature in Features)
+            {
+                // The key itself is never quoted: it may be the PEM.
+                if (LooksLikePem(feature.Key))
+                {
+                    found.Add("features");
+                    continue;
+                }
 
-        if (CommStatusDevices != null)
-        {
-            for (var i = 0; i < CommStatusDevices.Count; i++)
-                if (LooksLikePem(CommStatusDevices[i])) found.Add($"commStatusDevices[{i}]");
+                var devices = feature.Value?.Devices;
+                if (devices != null)
+                {
+                    for (var i = 0; i < devices.Count; i++)
+                        if (LooksLikePem(devices[i])) found.Add($"features.{feature.Key}.devices[{i}]");
+                }
+
+                var other = feature.Value?.OtherProperties;
+                if (other == null) continue;
+                foreach (var property in other)
+                    FindCredentials(property.Key, property.Value, $"features.{feature.Key}.{property.Key}", found);
+            }
         }
 
         if (_otherProperties != null)
@@ -290,4 +331,24 @@ public class IotPushConfig
 
     private static bool IsHostOnly(string host) =>
         !string.IsNullOrWhiteSpace(host) && host.Trim() == host && host.IndexOfAny(new[] { ':', '/', ' ' }) < 0;
+}
+
+/// <summary>
+/// One feature's entry in <see cref="IotPushConfig.Features"/>.
+/// </summary>
+public class IotFeatureSettings
+{
+    /// <summary>
+    /// A device-level feature: the device keys it reports, in order (for <c>comm-status</c> the order is the slot,
+    /// <c>d1</c> first). A device not listed is not reported; none listed reports nothing. A processor-level feature
+    /// ignores it.
+    /// </summary>
+    [JsonProperty("devices")]
+    public List<string> Devices { get; set; }
+
+    /// <summary>
+    /// Every other property, kept so <see cref="IotPushConfig.Validate"/> can refuse a certificate or key put there.
+    /// </summary>
+    [JsonExtensionData]
+    internal IDictionary<string, JToken> OtherProperties { get; set; } = new Dictionary<string, JToken>();
 }

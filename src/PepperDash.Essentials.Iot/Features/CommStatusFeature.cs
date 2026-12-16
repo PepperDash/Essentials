@@ -10,7 +10,7 @@ namespace PepperDash.Essentials.Iot;
 
 /// <summary>
 /// One device's entry under <c>devices.d{n}</c> of the <c>essentials-push</c> shadow, <c>n</c> being the device's
-/// position in the <c>iotpush</c> config's <c>commStatusDevices</c> (spec 0.4.0, <c>devices-state.json</c>). Null
+/// position in the <c>iotpush</c> config's <c>features.comm-status.devices</c> (spec 0.4.0, <c>devices-state.json</c>). Null
 /// properties are left out.
 /// </summary>
 internal sealed class CommStatusEntry
@@ -83,7 +83,7 @@ internal sealed class CommStatusIdentity
 
 /// <summary>
 /// State feature <c>comm-status</c>: a device's communication status and identity, under <c>devices.d{n}</c> of the
-/// <c>essentials-push</c> shadow. Only the devices the <c>iotpush</c> config's <c>commStatusDevices</c> lists, in
+/// <c>essentials-push</c> shadow. Only the devices the <c>iotpush</c> config's <c>features.comm-status.devices</c> lists, in
 /// order: the first under <c>devices.d1</c>, up to <see cref="MaxDevices"/>. Each must have
 /// <see cref="ICommunicationMonitor"/> or <see cref="IOnline"/>; identity comes from <see cref="IDeviceInfoProvider"/>
 /// when the device has it.
@@ -151,13 +151,13 @@ internal sealed class CommStatusFeature : IotStateFeature<CommStatusEntry>
     public static bool Qualifies(EssentialsDevice device) => device is ICommunicationMonitor || device is IOnline;
 
     /// <summary>
-    /// The registry's factory: the feature for a device <c>commStatusDevices</c> lists, in its slot; null for any other
+    /// The registry's factory: the feature for a device <c>features.comm-status.devices</c> lists, in its slot; null for any other
     /// device, which is then not reported.
     /// </summary>
     public static CommStatusFeature Create(EssentialsDevice device, IotPushConfig config, string deviceType,
         Func<DateTime> utcNow = null)
     {
-        var slot = SlotFor(config?.CommStatusDevices, device.Key);
+        var slot = SlotFor(config?.DevicesFor(FeatureName), device.Key);
         return slot == null ? null : new CommStatusFeature(device, slot, deviceType, utcNow);
     }
 
@@ -185,22 +185,22 @@ internal sealed class CommStatusFeature : IotStateFeature<CommStatusEntry>
 
     /// <summary>
     /// The registry's check once every device has had its features added: a warning for each problem in
-    /// <c>commStatusDevices</c> (more than <see cref="MaxDevices"/> keys, a key listed twice, a listed device not
+    /// <c>features.comm-status.devices</c> (more than <see cref="MaxDevices"/> keys, a key listed twice, a listed device not
     /// reported and why). Every slot it names but cannot fill stays empty.
     /// </summary>
     public static void Review(IotFeatureReview review)
     {
-        var listed = review.Config.CommStatusDevices ?? new List<string>();
+        var listed = review.Config.DevicesFor(FeatureName);
         var log = review.Log;
 
         if (listed.Count == 0)
         {
-            log.LogWarning("IoT comm-status is on, but commStatusDevices in the iotpush config lists no device; no device is reported");
+            // The controller already warned that features.comm-status.devices lists no device.
             return;
         }
 
         if (listed.Count > MaxDevices)
-            log.LogWarning("IoT comm-status: commStatusDevices lists {count} devices; only the first {max} are reported, the rest are ignored: {ignored}",
+            log.LogWarning("IoT comm-status: features.comm-status.devices lists {count} devices; only the first {max} are reported, the rest are ignored: {ignored}",
                 listed.Count, MaxDevices, string.Join(", ", listed.Skip(MaxDevices)));
 
         for (var i = 0; i < Math.Min(listed.Count, MaxDevices); i++)

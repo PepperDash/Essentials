@@ -104,8 +104,7 @@ public abstract class EssentialsDevice : Device
 
     /// <summary>
     /// Override this method to change which IoT features are created for this device during the Activation phase.
-    /// With no IoT controller in the program nothing is created, and one information line says so if any device has
-    /// IoT enabled in its config.
+    /// With no IoT controller in the program nothing is created.
     /// </summary>
     protected virtual void CreateIotFeatures()
     {
@@ -113,13 +112,7 @@ public abstract class EssentialsDevice : Device
             .OfType<IIotPushController>()
             .FirstOrDefault();
 
-        if (controller == null)
-        {
-            IotDeviceSettings.NoteNoController(this);
-            return;
-        }
-
-        controller.AddFeaturesForDevice(this);
+        controller?.AddFeaturesForDevice(this);
     }
 
     /// <summary>

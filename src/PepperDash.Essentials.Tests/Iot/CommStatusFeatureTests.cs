@@ -4,6 +4,7 @@ using Newtonsoft.Json.Linq;
 using PepperDash.Core;
 using PepperDash.Essentials.Core;
 using PepperDash.Essentials.Core.DeviceInfo;
+using PepperDash.Essentials.Core.DeviceTypeInterfaces;
 using PepperDash.Essentials.Iot;
 using Serilog;
 using Serilog.Core;
@@ -57,6 +58,19 @@ internal sealed class MonitoredDevice : EssentialsDevice, ICommunicationMonitor,
     }
 }
 
+/// <summary>A room with a communication monitor that also takes session ratings.</summary>
+internal sealed class MonitoredRatedRoom : EssentialsDevice, ICommunicationMonitor, IHasSessionFeedback
+{
+    public MonitoredRatedRoom(string key) : base(key, "Room")
+    {
+        CommunicationMonitor = new TestMonitor(this);
+    }
+
+    public StatusMonitorBase CommunicationMonitor { get; }
+
+    public event EventHandler<SessionFeedbackEventArgs>? SessionFeedbackReceived;
+}
+
 /// <summary>A device with only <see cref="IOnline"/>.</summary>
 internal sealed class OnlineOnlyDevice : EssentialsDevice, IOnline
 {
@@ -77,7 +91,7 @@ internal sealed class OnlineOnlyDevice : EssentialsDevice, IOnline
 }
 
 /// <summary>
-/// The <c>comm-status</c> feature: the devices the iotpush config's <c>commStatusDevices</c> lists, each under
+/// The <c>comm-status</c> feature: the devices the iotpush config's <c>features.comm-status.devices</c> lists, each under
 /// <c>devices.d{n}</c> of the essentials-push shadow by its position, changes only, and a slot no longer held deleted
 /// with a null at connect.
 /// </summary>
@@ -111,11 +125,12 @@ public sealed class CommStatusFeatureTests : IDisposable
         sectionKey: CommStatusFeature.Section,
         afterAllDevices: CommStatusFeature.Review);
 
-    private static IotPushConfig Listing(IEnumerable<string> keys) => new() { CommStatusDevices = keys.ToList() };
+    private static IotPushConfig Listing(IEnumerable<string> keys) =>
+        IotTest.Features(new[] { CommStatusFeature.FeatureName }, keys);
 
     /// <summary>
-    /// A controller with every device added. <paramref name="listed"/> is <c>commStatusDevices</c>; by default the
-    /// devices' keys in order.
+    /// A controller with every device added. <paramref name="listed"/> is <c>features.comm-status.devices</c>; by
+    /// default the devices' keys in order. <paramref name="features"/> empty: comm-status is not switched on.
     /// </summary>
     private (FakeSink sink, IotFeatureController controller) Create(
         IEnumerable<EssentialsDevice> devices, object? iot = null, IEnumerable<string>? features = null,
@@ -123,8 +138,11 @@ public sealed class CommStatusFeatureTests : IDisposable
     {
         var list = devices.ToList();
         var sink = new FakeSink();
+        var config = features != null && !features.Any()
+            ? new IotPushConfig()
+            : Listing(listed ?? list.Select(d => d.Key));
         var controller = IotTest.Controller(sink, list.Select(d => IotTest.Config(d.Key, iot)), new[] { Entry() },
-            features: features, config: Listing(listed ?? list.Select(d => d.Key)));
+            config: config);
         foreach (var device in list) controller.AddFeaturesForDevice(device);
         controller.AllDevicesAdded();
         return (sink, controller);
@@ -144,7 +162,8 @@ public sealed class CommStatusFeatureTests : IDisposable
         sink.ReceiveShadow("get/accepted", new { state = new { reported } });
 
     private List<string> Warnings() => _log.Events
-        .Where(e => e.Level == LogEventLevel.Warning && e.MessageTemplate.Text.StartsWith("IoT comm-status"))
+        .Where(e => e.Level == LogEventLevel.Warning && (e.MessageTemplate.Text.StartsWith("IoT comm-status")
+            || e.RenderMessage().StartsWith("IoT feature \"comm-status\"")))
         .Select(e => e.RenderMessage())
         .ToList();
 
@@ -245,14 +264,15 @@ public sealed class CommStatusFeatureTests : IDisposable
     }
 
     [Fact]
-    public void AListedDeviceDroppedFromIot_LeavesItsSlotEmpty_AndIsLogged()
+    public void AListedKeyWithNoSuchDevice_LeavesItsSlotEmpty_AndIsLogged()
     {
-        var (sink, _) = Create(new[] { new MonitoredDevice("display-1") }, iot: IotTest.Off);
+        var (sink, _) = Create(new[] { new MonitoredDevice("display-1") }, listed: new[] { "no-such-device", "display-1" });
 
         sink.Connect();
 
-        sink.ShadowUpdates.Should().BeEmpty();
-        Warnings().Should().ContainSingle().Which.Should().Contain("iot.enabled is false");
+        Slots(sink.SingleReported).Should().Equal("d2");
+        Warnings().Should().ContainSingle().Which.Should()
+            .Contain("\"no-such-device\" is not reported and slot \"d1\" stays empty: \"no Essentials device with that key");
     }
 
     [Fact]
@@ -549,14 +569,14 @@ public sealed class CommStatusFeatureTests : IDisposable
     }
 
     [Fact]
-    public void ADeviceOptedOut_IsNotReported_AndItsOldSlotIsDeleted()
+    public void ADeviceTakenOffTheList_IsNotReported_AndItsOldSlotIsDeleted()
     {
         var reported = new MonitoredDevice("dev1");
         var optedOut = new MonitoredDevice("dev2");
         var sink = new FakeSink();
         var controller = IotTest.Controller(sink,
-            new[] { IotTest.Config("dev1", null), IotTest.Config("dev2", IotTest.Off) }, new[] { Entry() },
-            config: Listing(new[] { "dev1", "dev2" }));
+            new[] { IotTest.Config("dev1", null), IotTest.Config("dev2", null) }, new[] { Entry() },
+            config: Listing(new[] { "dev1" }));
         controller.AddFeaturesForDevice(reported);
         controller.AddFeaturesForDevice(optedOut);
 
@@ -622,8 +642,10 @@ public sealed class CommStatusFeatureTests : IDisposable
     public void TheIotpushDevice_HandsItsCommStatusDevicesToTheShippedFeature()
     {
         var config = Direct();
-        config.Features = new List<string> { CommStatusFeature.FeatureName };
-        config.CommStatusDevices = new List<string> { "codec-1", "display-1" };
+        config.Features = new Dictionary<string, IotFeatureSettings>
+        {
+            [CommStatusFeature.FeatureName] = new() { Devices = new List<string> { "codec-1", "display-1" } },
+        };
         var iot = new IotPushDevice("iot", "AWS IoT", config, () => null!, new FakeBroker().Create,
             (d, t) => Task.CompletedTask, new Secrets().Read);
 
@@ -632,6 +654,31 @@ public sealed class CommStatusFeatureTests : IDisposable
 
         iot.Features!.Features.OfType<CommStatusFeature>().Select(f => (f.Device.Key, f.EntryKey))
             .Should().Equal(("display-1", "d2"));
+        iot.Features.Dispose();
+    }
+
+    [Fact]
+    public void TheIotpushDevice_GivesEachDeviceOnlyTheShippedFeaturesItIsListedFor()
+    {
+        var config = Direct();
+        config.Features = new Dictionary<string, IotFeatureSettings>
+        {
+            [CommStatusFeature.FeatureName] = new() { Devices = new List<string> { "room-1", "room-2" } },
+            [RatingFeature.FeatureName] = new() { Devices = new List<string> { "room-2" } },
+        };
+        var iot = new IotPushDevice("iot", "AWS IoT", config, () => null!, new FakeBroker().Create,
+            (d, t) => Task.CompletedTask, new Secrets().Read);
+
+        iot.AddFeaturesForDevice(new MonitoredRatedRoom("room-1"));
+        iot.AddFeaturesForDevice(new MonitoredRatedRoom("room-2"));
+        iot.AddFeaturesForDevice(new MonitoredRatedRoom("room-3"));
+
+        iot.Features!.Features.Select(f => (f.Device.Key, f.FeatureKey)).Should().BeEquivalentTo(new[]
+        {
+            ("room-1", CommStatusFeature.FeatureName),
+            ("room-2", CommStatusFeature.FeatureName),
+            ("room-2", RatingFeature.FeatureName),
+        });
         iot.Features.Dispose();
     }
 

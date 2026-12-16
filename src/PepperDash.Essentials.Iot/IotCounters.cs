@@ -15,6 +15,19 @@ internal sealed class IotCounters
     private long _desiredApplied;
     private long _desiredRejected;
     private long _inboundIgnored;
+    private long _commandsAccepted;
+    private long _commandsRejected;
+
+    /// <summary>Commands a feature applied and the processor answered <c>accepted</c>.</summary>
+    public long CommandsAccepted => Interlocked.Read(ref _commandsAccepted);
+
+    /// <summary>Commands the processor answered <c>rejected</c>: unreadable, wrong envelope, unknown device, invalid
+    /// data, or the feature refused or failed.</summary>
+    public long CommandsRejected => Interlocked.Read(ref _commandsRejected);
+
+    public void CommandAccepted() => Interlocked.Increment(ref _commandsAccepted);
+
+    public void CommandRejected() => Interlocked.Increment(ref _commandsRejected);
 
     /// <summary>Events handed to the connection.</summary>
     public long EventsSent => Interlocked.Read(ref _eventsSent);

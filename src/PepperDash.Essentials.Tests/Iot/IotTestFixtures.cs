@@ -251,24 +251,30 @@ internal static class IotTest
     public static readonly DateTime Now = new(2026, 12, 2, 15, 4, 5, 678, DateTimeKind.Utc);
 
     /// <summary>
-    /// Device config with <c>properties.iot</c> set, or no iot section when <paramref name="iot"/> is null (the device
-    /// is then reported by every feature the processor switches on).
+    /// A device's config entry. <paramref name="iot"/> is ignored: devices have no IoT setting of their own; what is
+    /// reported is set only in the iotpush config's <c>features</c>.
     /// </summary>
     public static DeviceConfig Config(string key, object? iot) => new()
     {
         Key = key,
         Name = key,
         Type = "test",
-        Properties = iot == null ? new JObject() : new JObject { ["iot"] = JToken.FromObject(iot) },
+        Properties = new JObject(),
     };
 
-    /// <summary><c>"iot": { "enabled": false }</c>: the device is dropped from IoT.</summary>
-    public static object Off => new { enabled = false };
+    /// <summary>
+    /// An iotpush config that switches on <paramref name="features"/>; each device-level one lists
+    /// <paramref name="devices"/>.
+    /// </summary>
+    public static IotPushConfig Features(IEnumerable<string> features, IEnumerable<string> devices) => new()
+    {
+        Features = features.ToDictionary(f => f, f => new IotFeatureSettings { Devices = devices.ToList() }),
+    };
 
     /// <summary>
-    /// A controller over a fake sink. <paramref name="features"/> is the processor's features list; by default every
-    /// feature in <paramref name="entries"/> is switched on. <paramref name="config"/> is the iotpush config handed to
-    /// the feature factories.
+    /// A controller over a fake sink. With no <paramref name="config"/>, every feature in <paramref name="features"/>
+    /// (by default every one in <paramref name="entries"/>) is switched on, and each device-level one lists every
+    /// device in <paramref name="configs"/>. A <paramref name="config"/> given is used as it is.
     /// </summary>
     public static IotFeatureController Controller(
         FakeSink sink,
@@ -278,17 +284,26 @@ internal static class IotTest
         IEnumerable<string>? features = null,
         IotPushConfig? config = null)
     {
-        var byKey = configs.ToDictionary(c => c.Key, StringComparer.OrdinalIgnoreCase);
+        var keys = configs.Select(c => c.Key).ToList();
         var registry = (entries ?? new[] { ReadingEntry, ButtonEntry }).ToList();
+        if (config == null)
+        {
+            config = new IotPushConfig();
+            config.Features = (features ?? registry.Select(e => e.FeatureKey)).Distinct().ToDictionary(
+                f => f,
+                f => new IotFeatureSettings
+                {
+                    Devices = registry.Any(e => e.FeatureKey == f && !e.DeviceScoped) ? null : keys.ToList(),
+                });
+        }
+
         return new IotFeatureController(
             "iot",
             sink,
-            features ?? registry.Select(e => e.FeatureKey),
+            config,
             registry,
-            key => byKey.TryGetValue(key, out var c) ? c : null!,
             coalesceWindow ?? TimeSpan.FromHours(1),
             () => Now,
-            handle => handle(),
-            config);
+            handle => handle());
     }
 }

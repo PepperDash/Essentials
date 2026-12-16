@@ -20,9 +20,12 @@ internal interface IIotFeatureHost
 
 /// <summary>
 /// One IoT feature for one device: watches the device through an interface it implements and reports what it
-/// sees. A feature is state (<see cref="IotStateFeature{TState}"/>, processor to cloud through <c>reported</c>),
-/// desired (<see cref="IotDesiredFeature{TDesired}"/>, cloud to processor through <c>desired</c>) or an event
-/// (<see cref="IotEventFeature"/>). Features are added in Essentials only, one class per interface, registered in
+/// sees. A feature is one of four kinds:
+/// state (<see cref="IotStateFeature{TState}"/>, processor to cloud through the shadow's <c>reported</c>),
+/// desired (<see cref="IotDesiredFeature{TDesired}"/>, cloud to processor through the shadow's <c>desired</c>),
+/// event (<see cref="IotEventFeature"/>, processor to cloud, sent once on an event topic) or
+/// command (<see cref="IotCommandFeature"/>, cloud to processor on a command topic, answered accepted or rejected).
+/// Features are added in Essentials only, one class per interface, registered in
 /// <see cref="IotFeatureFactoryRegistry"/>. A state feature names its shadow from the fixed list in
 /// <see cref="IotShadow"/>; the framework builds every topic.
 /// </summary>
@@ -287,5 +290,113 @@ internal abstract class IotEventFeature : IotFeature
 
         var json = Prepare(data, definition.Validate, $"event {definition.Name}");
         if (json != null) Host?.PublishEvent(this, definition.Name, definition.SchemaVersion, json, correlationId);
+    }
+}
+
+/// <summary>
+/// One command a feature accepts from the cloud: its name (the last topic segment and the second half of the envelope
+/// <c>type</c>), the version of its data schema, and the data's validation.
+/// </summary>
+/// <typeparam name="TData">The envelope's <c>data</c> shape. Every command's data carries <c>deviceKey</c>, which the
+/// framework uses to find the device the command is for.</typeparam>
+internal sealed class IotCommandDefinition<TData> where TData : class
+{
+    public string Name { get; }
+
+    /// <summary>
+    /// The data schema version this processor understands, <c>major.minor</c>. A command with the same major version is
+    /// accepted (minor versions are additive); any other major is rejected.
+    /// </summary>
+    public string SchemaVersion { get; }
+
+    public Func<TData, IEnumerable<string>> Validate { get; }
+
+    public IotCommandDefinition(string name, string schemaVersion, Func<TData, IEnumerable<string>> validate = null)
+    {
+        IotLimits.RequireName(name, nameof(name));
+        if (!IotLimits.IsValidVersion(schemaVersion))
+            throw new ArgumentException($"schemaVersion '{schemaVersion}' must be major.minor", nameof(schemaVersion));
+
+        Name = name;
+        SchemaVersion = schemaVersion;
+        Validate = validate;
+    }
+}
+
+/// <summary>
+/// A command feature: receives commands from the cloud on <c>essentials/v1/{thing}/cmd/{feature}/{command}</c> and,
+/// being an <see cref="IotEventFeature"/>, can also send events. Declare each command with
+/// <see cref="AddCommand{TData}"/> in the constructor. The framework subscribes to each command's topic, checks the
+/// envelope, finds the feature for the device named by the data's <c>deviceKey</c>, validates the data, and calls the
+/// handler. It then answers on <c>.../{command}/accepted</c> or <c>.../{command}/rejected</c> with
+/// <c>correlationId</c> = the command's <c>messageId</c>. The feature never sees topics or the envelope.
+/// </summary>
+/// <remarks>
+/// Handlers run on the framework's inbound thread, one message at a time. A handler hands the command to the device
+/// through the device's interface and returns at once; it does not wait for people or other systems to act.
+/// </remarks>
+internal abstract class IotCommandFeature : IotEventFeature
+{
+    private readonly Dictionary<string, (string SchemaVersion, Func<JObject, string> Handle)> _commands =
+        new Dictionary<string, (string, Func<JObject, string>)>(StringComparer.Ordinal);
+
+    protected IotCommandFeature(string featureKey, EssentialsDevice device)
+        : base(featureKey, device)
+    {
+    }
+
+    /// <summary>
+    /// The commands this feature accepts, by name.
+    /// </summary>
+    internal IReadOnlyCollection<string> CommandNames => _commands.Keys;
+
+    /// <summary>
+    /// Declares a command. Call from the constructor.
+    /// </summary>
+    /// <param name="definition">Which command.</param>
+    /// <param name="handle">Applies the validated data. Returns null when the command is accepted, or why it is
+    /// refused (sent back in the <c>rejected</c> reply).</param>
+    protected void AddCommand<TData>(IotCommandDefinition<TData> definition, Func<TData, string> handle) where TData : class
+    {
+        if (definition == null) throw new ArgumentNullException(nameof(definition));
+        if (handle == null) throw new ArgumentNullException(nameof(handle));
+        if (_commands.ContainsKey(definition.Name))
+            throw new ArgumentException($"command '{definition.Name}' is declared twice", nameof(definition));
+
+        _commands[definition.Name] = (definition.SchemaVersion, data =>
+        {
+            TData typed;
+            try
+            {
+                typed = IotJson.FromObject<TData>(data);
+            }
+            catch (Newtonsoft.Json.JsonException ex)
+            {
+                return $"data does not match {typeof(TData).Name}: {ex.Message}";
+            }
+
+            if (typed == null) return "no data";
+
+            var errors = (definition.Validate?.Invoke(typed) ?? Enumerable.Empty<string>())
+                .Where(e => !string.IsNullOrEmpty(e)).ToList();
+            if (errors.Count > 0) return string.Join("; ", errors);
+
+            return handle(typed);
+        });
+    }
+
+    /// <summary>
+    /// The schema version a command was declared with, or null when the feature has no such command.
+    /// </summary>
+    internal string SchemaVersionOf(string command) =>
+        _commands.TryGetValue(command, out var entry) ? entry.SchemaVersion : null;
+
+    /// <summary>
+    /// Validates and applies one command's data. Null when accepted; otherwise why not.
+    /// </summary>
+    internal string HandleCommand(string command, JObject data)
+    {
+        if (!_commands.TryGetValue(command, out var entry)) return $"feature {FeatureKey} has no command '{command}'";
+        return entry.Handle(data);
     }
 }

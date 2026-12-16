@@ -76,10 +76,39 @@ public class IotShadowTests
     [InlineData("essentials/v1/" + Thing + "/evt/button/Pressed", false)]
     [InlineData("essentials/v1/" + Thing + "/evt/button/pressed/extra", false)]
     [InlineData("essentials/v1/" + Thing + "/cmd/button/press", false)]
+    [InlineData("essentials/v1/" + Thing + "/cmd/button/press/accepted", true)]
+    [InlineData("essentials/v1/" + Thing + "/cmd/button/press/rejected", true)]
+    [InlineData("essentials/v1/" + Thing + "/cmd/button/press/other", false)]
+    [InlineData("essentials/v1/" + Thing + "/cmd/unregistered/press/accepted", false)]
+    [InlineData("essentials/v1/" + Thing + "/cmd/button/+/accepted", false)]
     [InlineData("anything/else", false)]
     public void OnlyTheFrameworksOwnTopicsMayBePublished(string topic, bool allowed)
     {
         IotTopics.IsPublishAllowed(Thing, topic, new[] { "button" }).Should().Be(allowed);
+    }
+
+    [Theory]
+    [InlineData("$aws/things/" + Thing + "/shadow/name/essentials-push/update/delta", true)]
+    [InlineData("essentials/v1/" + Thing + "/cmd/button/press", true)]
+    [InlineData("essentials/v1/" + Thing + "/cmd/button/+", false)]
+    [InlineData("essentials/v1/" + Thing + "/cmd/button/#", false)]
+    [InlineData("essentials/v1/" + Thing + "/cmd/#", false)]
+    [InlineData("essentials/v1/" + Thing + "/cmd/unregistered/press", false)]
+    [InlineData("essentials/v1/" + Thing + "/cmd/button/press/accepted", false)]
+    [InlineData("essentials/v1/" + Thing + "/evt/button/pressed", false)]
+    [InlineData("essentials/v1/other-thing/cmd/button/press", false)]
+    [InlineData("$aws/things/" + Thing + "/shadow/name/other/update/delta", false)]
+    public void OnlyTheFrameworksOwnTopicsMayBeSubscribed(string topic, bool allowed)
+    {
+        IotTopics.IsSubscribeAllowed(Thing, topic, new[] { "button" }).Should().Be(allowed);
+    }
+
+    [Fact]
+    public void CommandTopics_AreBuiltFromTheFeatureAndCommand()
+    {
+        IotTopics.Command(Thing, "help", "respond").Should().Be($"essentials/v1/{Thing}/cmd/help/respond");
+        IotTopics.CommandReply(Thing, "help", "respond", true).Should().Be($"essentials/v1/{Thing}/cmd/help/respond/accepted");
+        IotTopics.CommandReply(Thing, "help", "respond", false).Should().Be($"essentials/v1/{Thing}/cmd/help/respond/rejected");
     }
 
     [Fact]

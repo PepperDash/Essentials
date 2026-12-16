@@ -14,14 +14,13 @@ namespace PepperDash.Essentials.Iot;
 /// The <c>iotpush</c> device: the program's one connection to AWS IoT, as the processor's thing, straight to AWS IoT
 /// Core (<c>direct</c>) or through the site Greengrass core, found with Greengrass discovery (<c>discovery</c>) or at a
 /// fixed address with a CA file (<c>core</c>, bench and fallback only). MQTT 3.1.1, TLS 1.2 with the device
-/// certificate, client ID = thing name, QoS 1, reconnects with backoff. Devices are reported through the features the
-/// processor switches on that they qualify for (for <c>comm-status</c>, only the devices <c>commStatusDevices</c>
-/// lists); nothing else can publish.
+/// certificate, client ID = thing name, QoS 1, reconnects with backoff. Devices are reported only through the features
+/// <c>features</c> names, and a device-level feature only for the device keys it lists; nothing else can publish.
 /// </summary>
 /// <remarks>
 /// With <c>enabled</c> false the device does nothing: no secret is read, nothing connects and no feature is created
-/// for any device, whatever the rest of the config holds. Each device is reported by every feature in
-/// <c>features</c> it qualifies for, unless its own <c>iot.enabled</c> is false.
+/// for any device, whatever the rest of the config holds. Nothing is reported by default: <c>features</c> is the one
+/// place that switches a feature on, and for a device-level feature names its devices (no device config changes).
 /// The private key is read only from the encrypted secret store; the device certificate and the optional root CA from
 /// their files in the program's <c>iot</c> folder first, then the store (<see cref="IotCredentials"/>), at program
 /// start and by the <c>iotreload</c> console command. When the certificate or key is missing nothing connects.
@@ -34,8 +33,10 @@ namespace PepperDash.Essentials.Iot;
     ""group"": ""iot"",
     ""properties"": {
         ""enabled"": true,
-        ""features"": [],
-        ""commStatusDevices"": [],
+        ""features"": {
+            ""comm-status"": { ""devices"": [] },
+            ""debug-level"": {}
+        },
         ""thingName"": ""<env>-ggv2-<companyId>-<deviceId>"",
         ""mode"": ""direct"",
         ""endpoint"": ""<prefix>-ats.iot.<region>.amazonaws.com""
@@ -133,7 +134,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
         if (_enabled)
         {
             // Subscribed after the handlers above, so the feedback is current before the full report goes out.
-            _features = new IotFeatureController(key, this, config.Features, config: config);
+            _features = new IotFeatureController(key, this, config);
         }
         else
         {
@@ -263,6 +264,8 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
             + $"  Shadow updates rejected:   {counters.ShadowUpdatesRejected}{nl}"
             + $"  Desired applied:           {counters.DesiredApplied}{nl}"
             + $"  Desired rejected:          {counters.DesiredRejected}{nl}"
+            + $"  Commands accepted:         {counters.CommandsAccepted}{nl}"
+            + $"  Commands rejected:         {counters.CommandsRejected}{nl}"
             + $"  Inbound ignored:           {counters.InboundIgnored}";
     }
 
