@@ -45,7 +45,8 @@ namespace PepperDash.Essentials.Plugins.MockRoom
 		public HelpResponseReceivedEventArgs LastHelpResponse { get; private set; }
 
 		/// <summary>
-		/// Creates the room and, for the first one, the console commands.
+		/// Creates the room and, for the first one, the console commands. Crestron refuses console help text over
+		/// 79 bytes (ArgumentOutOfRangeException), so keep each one short.
 		/// </summary>
 		public MockRoom(string key, string name)
 			: base(key, name)
@@ -61,13 +62,13 @@ namespace PepperDash.Essentials.Plugins.MockRoom
 			if (System.Threading.Interlocked.Exchange(ref _commandsAdded, 1) != 0) return;
 
 			CrestronConsole.AddNewConsoleCommand(OnRate, RateCommand,
-				"Raise a session rating on a mock room: mockrate <roomKey> <up|down|none> [context] [user name]",
+				"mockrate <roomKey> <up|down|none> [context] [user]: raise a rating",
 				ConsoleAccessLevelEnum.AccessOperator);
 			CrestronConsole.AddNewConsoleCommand(OnHelp, HelpCommand,
-				"Ask for help from a mock room: mockhelp <roomKey> [message]",
+				"mockhelp <roomKey> [message]: ask for help",
 				ConsoleAccessLevelEnum.AccessOperator);
 			CrestronConsole.AddNewConsoleCommand(OnShow, ShowCommand,
-				"Show the latest help answer a mock room received: mockhelpshow <roomKey>",
+				"mockhelpshow <roomKey>: show the latest help answer",
 				ConsoleAccessLevelEnum.AccessOperator);
 		}
 
