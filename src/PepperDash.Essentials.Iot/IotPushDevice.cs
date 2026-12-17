@@ -13,9 +13,10 @@ namespace PepperDash.Essentials.Iot;
 /// <summary>
 /// The <c>iotpush</c> device: the program's one connection to AWS IoT, as the processor's thing, straight to AWS IoT
 /// Core (<c>direct</c>) or through the site Greengrass core, found with Greengrass discovery (<c>discovery</c>) or at a
-/// fixed address with a CA file (<c>core</c>, bench and fallback only). MQTT 3.1.1, TLS 1.2 with the device
-/// certificate, client ID = thing name, QoS 1, reconnects with backoff. Devices are reported only through the features
-/// <c>features</c> names, and a device-level feature only for the device keys it lists; nothing else can publish.
+/// fixed address with a CA file (<c>core</c>, for a processor without internet access, or the bench). MQTT 3.1.1,
+/// TLS 1.2 with the device certificate, client ID = thing name, QoS 1, reconnects with backoff. Devices are reported
+/// only through the features <c>features</c> names, and a device-level feature only for the device keys it lists;
+/// nothing else can publish.
 /// </summary>
 /// <remarks>
 /// With <c>enabled</c> false the device does nothing: no secret is read, nothing connects and no feature is created

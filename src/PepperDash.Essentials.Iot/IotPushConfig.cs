@@ -30,9 +30,9 @@ public class IotPushConfig
 
     /// <summary>
     /// <see cref="Mode"/> value: through the site Greengrass core's MQTT broker, at the fixed <see cref="CoreHost"/>
-    /// and <see cref="CorePort"/>, trusting the CA in <see cref="CoreCaFile"/>. A bench and fallback setting: when the
-    /// core's CA changes nothing recovers on its own; the file must be replaced by hand. Use
-    /// <see cref="DiscoveryMode"/> for a site core.
+    /// and <see cref="CorePort"/>, trusting the saved CA file <see cref="CoreCaFile"/>. For a processor that cannot
+    /// reach the internet, or the bench: when the core's CA changes, the file must be replaced by hand. Where the
+    /// processor can reach the internet, use <see cref="DiscoveryMode"/>, the normal setting when there is a core.
     /// </summary>
     public const string CoreMode = "core";
 
@@ -116,8 +116,8 @@ public class IotPushConfig
 
     /// <summary>
     /// <c>direct</c> (AWS IoT Core), <c>discovery</c> (the site Greengrass core, found with Greengrass discovery) or
-    /// <c>core</c> (the site Greengrass core at a fixed address with a CA file; bench and fallback only). Default
-    /// <c>direct</c>.
+    /// <c>core</c> (the site Greengrass core at a fixed address with a CA file; for a processor without internet
+    /// access, or the bench). Default <c>direct</c>.
     /// </summary>
     [JsonProperty("mode")]
     public string Mode { get; set; } = DirectMode;

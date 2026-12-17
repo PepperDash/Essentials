@@ -129,10 +129,11 @@ device of the core, and the thing's policy must allow `greengrass:Discover`.
 }
 ```
 
-**Through the site core at a fixed address: bench and fallback only.** `"mode": "core"` with `coreHost`, `corePort`
-(443 or 8883) and `coreCaFile` (the PEM of the CA that signed the core's broker certificate, relative to the program
-folder unless rooted). Nothing recovers on its own when the core's CA changes; use `discovery` wherever the processor
-can reach the internet.
+**Through the site core at a fixed address: for a processor that cannot reach the internet, or the bench.**
+`"mode": "core"` with `coreHost`, `corePort` (443 or 8883) and `coreCaFile` (the PEM of the CA that signed the core's
+broker certificate, relative to the program folder unless rooted). The processor trusts that saved CA file, so when the
+core's CA changes the file must be replaced by hand. Where the processor can reach the internet, use `discovery`, the
+normal setting when there is a core.
 
 **Choosing what is reported.** The `iotpush` device's `features` is the one place that says what is reported, and
 nothing is reported unless it is named there. `enabled` false turns all of it off. Device configs and plugins need no
