@@ -988,6 +988,23 @@ namespace PepperDash.Essentials.Core.Bridges.JoinMaps
 				});
 
 			/// <summary>
+			/// EJECT
+			/// </summary>
+			[JoinName("EJECT")]
+			public JoinDataComplete Eject = new JoinDataComplete(
+				new JoinData
+				{
+					JoinNumber = 69,
+					JoinSpan = 1
+				},
+				new JoinMetadata
+				{
+					Description = "EJECT",
+					JoinCapabilities = eJoinCapabilities.FromSIMPL,
+					JoinType = eJoinType.Digital
+				});
+
+			/// <summary>
 			/// Constructor
 			/// </summary>
 			/// <param name="joinStart">Join this join map will start at</param>
