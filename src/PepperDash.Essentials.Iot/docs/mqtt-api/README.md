@@ -5,7 +5,7 @@ Core, or through a site Greengrass core. It lists every topic and shadow the pro
 message. The code that implements it is this project, `src/PepperDash.Essentials.Iot`; how to use and extend that code
 is in the project's `README.md`.
 
-**Draft 0.6.0.** It holds only what is agreed. It becomes 1.0.0 when approved. 0.6.0 renamed the wire names to vendor-neutral ones (shadow `device-push`, topics `device-push/v1/...`; before: `essentials-push` and `essentials/v1/...`), because Portal accepts the same contract from any device it supports for push.
+**Draft 0.7.0.** It holds only what is agreed. It becomes 1.0.0 when approved. 0.7.0 documents how Portal shows a `direct` processor online or offline; no message changed. 0.6.0 renamed the wire names to vendor-neutral ones (shadow `device-push`, topics `device-push/v1/...`; before: `essentials-push` and `essentials/v1/...`), because Portal accepts the same contract from any device it supports for push.
 
 | File | What |
 |---|---|
