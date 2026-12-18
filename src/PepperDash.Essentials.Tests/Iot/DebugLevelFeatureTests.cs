@@ -12,7 +12,7 @@ using Debug = PepperDash.Core.Debug;
 namespace PepperDash.Essentials.Tests.Iot;
 
 /// <summary>
-/// The <c>debug-level</c> desired feature: Portal writes <c>desired.debug.level</c> in the essentials-push shadow, one
+/// The <c>debug-level</c> desired feature: Portal writes <c>desired.debug.level</c> in the device-push shadow, one
 /// fixed path on every processor; the processor applies only an Essentials debug level, by its exact name, logs the
 /// change and reports the level it now has at <c>reported.debug.level</c>.
 /// </summary>
@@ -273,12 +273,12 @@ public sealed class DebugLevelFeatureTests : IDisposable
     }
 
     [Fact]
-    public void TheShippedRegistry_HasDebugLevel_ForTheIotpushDevice_InEssentialsPushDebug()
+    public void TheShippedRegistry_HasDebugLevel_ForTheIotpushDevice_InDevicePushDebug()
     {
         var entry = IotFeatureFactoryRegistry.Entries.Should()
             .ContainSingle(e => e.FeatureKey == "debug-level").Subject;
 
-        entry.Shadow.Should().BeSameAs(IotShadow.EssentialsPush);
+        entry.Shadow.Should().BeSameAs(IotShadow.DevicePush);
         entry.SectionKey.Should().Be("debug");
         entry.Matches(_iot).Should().BeTrue();
         entry.Matches(new PlainDevice("display-1")).Should().BeFalse();

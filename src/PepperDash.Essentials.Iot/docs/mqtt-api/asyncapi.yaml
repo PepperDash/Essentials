@@ -2,7 +2,7 @@ asyncapi: 3.0.0
 id: urn:pepperdash:portal:essentials-iot-mqtt-api
 info:
   title: Essentials IoT MQTT API
-  version: 0.5.0
+  version: 0.6.0
   description: |
     MQTT contract between a Crestron processor running PepperDash Essentials v3 and Portal, direct to AWS IoT Core or
     through a site Greengrass core. Written from the processor's point of view: `send` = Essentials publishes,
@@ -19,12 +19,12 @@ info:
     | Credentials | The private key comes only from the processor's encrypted secret store. The device certificate and the optional root CA are read from `device.pem.crt` and `AmazonRootCA1.pem` in the program's `iot` folder (`/user/program{slot}/iot/`) when there, else from the store. A `certificate`, `privateKey` or `rootCa` property, or any value that looks like PEM, in the `iotpush` config is a config error: it is logged by property name (never the value) and nothing connects until it is removed. The thing's IoT policy must allow `greengrass:Discover` for `discovery` mode. |
     | MQTT version | 3.1.1 (the core broker). TLS 1.2 with the device certificate. `cleanSession` false, keep-alive 60 s. MQTT 5 features are not used. |
     | Features | The `iotpush` device's `features` object is the one place that switches features on, by key (`comm-status`, `rating`, `debug-level`, `help`); nothing is sent for a feature it does not name. A device-level feature (`comm-status`, `rating`, `help`) reports only the device keys its `devices` lists, and none when the list is missing or empty; a processor-level feature (`debug-level`) is on when its key is present (`{}`). With the `iotpush` device's `enabled` false nothing connects and nothing is sent; cloud data is left as it is. |
-    | State | Named shadows from a fixed list (only `essentials-push` so far). A feature's shadow is named `essentials-{feature}`; a feature whose data can outgrow 8 KB is declared as paged and adds `essentials-{feature}-2`, `-3` and so on (none yet). `essentials-push` keeps its name. Each state or desired feature owns one section of one shadow: `reported.{section}.{key}` and `desired.{section}.{key}`, or the whole section `reported.{section}` for a feature with one entry per program (`debug`). Every path is fixed, the same on every processor, so Portal can define one property per path: `{key}` is a numbered slot (`devices.d1` to `devices.d16`, by position in `features.comm-status.devices`), never a key that changes per processor. Collections are objects keyed by id (an update merges objects and replaces arrays). `null` deletes a key. Updates are partial: only what changed. Every full report carries `reported.schemaVersion`. |
+    | State | Named shadows from a fixed list (only `device-push` so far). A feature's shadow is named `device-push-{feature}`; a feature whose data can outgrow 8 KB is declared as paged and adds `device-push-{feature}-2`, `-3` and so on (none yet). `device-push` keeps its name. Each state or desired feature owns one section of one shadow: `reported.{section}.{key}` and `desired.{section}.{key}`, or the whole section `reported.{section}` for a feature with one entry per program (`debug`). Every path is fixed, the same on every processor, so Portal can define one property per path: `{key}` is a numbered slot (`devices.d1` to `devices.d16`, by position in `features.comm-status.devices`), never a key that changes per processor. Collections are objects keyed by id (an update merges objects and replaces arrays). `null` deletes a key. Updates are partial: only what changed. Every full report carries `reported.schemaVersion`. |
     | Desired | Portal writes `desired.{section}.{key}` or, for a one-entry section, `desired.{section}` (one field or many). The processor reads it from the `get` reply at connect and from each `update/delta`, applies it if valid, then reports what it now holds at the same path under `reported`, so the delta clears. Invalid or unknown entries are logged and ignored. The processor never writes `desired`. |
     | At every connect | For each shadow in use, the processor subscribes to `update/delta`, `get/accepted`, `get/rejected`, `update/accepted` and `update/rejected`; sends every entry in full (with `schemaVersion`); then publishes an empty `get`. From the `get/accepted` reply it applies `desired`, deletes (with `null`) entries in its own sections that it no longer reports and fields of its entries that the entry no longer has (such as what a slot's earlier device left), and deletes the whole section of any state or desired feature the processor has switched off. `get/rejected` with code 404 means the shadow has no document yet. |
-    | Events and commands | `essentials/v1/{thingName}/evt/{feature}/{event}` and `.../cmd/{feature}/{command}`; replies on `.../accepted` and `.../rejected` with `correlationId` = the request's `messageId`. Every one carries the envelope (`schemas/envelope.json`). Events are sent once and not queued while the processor is offline (dropped, logged and counted). The processor subscribes to one exact topic per command it supports, never a wildcard. A command's `type` is `{feature}.{command}`, its `messageId` a UUID, and its `data` always carries `deviceKey`, the Essentials key of the device it is for. The processor answers every command it reads: `command.accepted` on `.../accepted` once the device has it, or `command.rejected` on `.../rejected` with a `reason` (unreadable, wrong `type`, another major `schemaVersion`, no such device, invalid data, or refused). A repeated `messageId` (a QoS 1 duplicate) is ignored and not answered again. |
+    | Events and commands | `device-push/v1/{thingName}/evt/{feature}/{event}` and `.../cmd/{feature}/{command}`; replies on `.../accepted` and `.../rejected` with `correlationId` = the request's `messageId`. Every one carries the envelope (`schemas/envelope.json`). Events are sent once and not queued while the processor is offline (dropped, logged and counted). The processor subscribes to one exact topic per command it supports, never a wildcard. A command's `type` is `{feature}.{command}`, its `messageId` a UUID, and its `data` always carries `deviceKey`, the Essentials key of the device it is for. The processor answers every command it reads: `command.accepted` on `.../accepted` once the device has it, or `command.rejected` on `.../rejected` with a `reason` (unreadable, wrong `type`, another major `schemaVersion`, no such device, invalid data, or refused). A repeated `messageId` (a QoS 1 duplicate) is ignored and not answered again. |
     | Timestamps | Every timestamp Essentials creates is UTC, ISO 8601 with `Z`, formatted with the invariant culture (the processor's culture cannot change it): the envelope `timestamp` with milliseconds (`2026-12-02T15:04:05.678Z`), state and event data (`since`, `receivedAt`) in whole seconds (`2026-12-02T15:04:05Z`). Values a device reports about itself are passed through as the device gave them. |
-    | Versioning | `schemaVersion` `major.minor` in every payload. Minor = additive, receivers ignore unknown fields (no schema uses `additionalProperties: false`). Major = new topic version `essentials/v2/...` or new shadow name. |
+    | Versioning | `schemaVersion` `major.minor` in every payload. Minor = additive, receivers ignore unknown fields (no schema uses `additionalProperties: false`). Major = new topic version `device-push/v2/...` or new shadow name. |
     | QoS | 1 on every publish. Duplicates are dropped by `messageId` (events) or are idempotent (shadow reported state). |
     | Inbound limits | The processor drops unread any inbound message over 64 KB, refuses JSON nested deeper than 32 levels or that is not one JSON object, and refuses a single desired entry over 8 KB. |
     | AWS limits that bind | Topic ≤ 256 bytes, ≤ 7 slashes · payload ≤ 128 KB · shadow document ≤ 8 KB (adjustable quota) · 20 shadow requests/s per shadow · 100 publishes/s per connection. No documented cap on named shadows per thing. The processor refuses to send a shadow update that would take the document over 8 KB, or an event payload over 128 KB. |
@@ -33,10 +33,12 @@ info:
 
     | Feature key | Kind | Where | Since |
     |---|---|---|---|
-    | `comm-status` | state | shadow `essentials-push`, section `devices`, slots `d1` to `d16` for the devices `features.comm-status.devices` lists | 0.1.0; slots and `key` in 0.4.0 (before: keyed by device key) |
-    | `rating` | event | `essentials/v1/{thingName}/evt/rating/feedback-received` | 0.2.0; `deviceName` added in 0.3.0 |
-    | `debug-level` | desired | shadow `essentials-push`, the fixed path `debug.level` | 0.3.0; fixed path in 0.4.0 (before: `debug.{iotpushKey}.level`) |
-    | `help` | event and command | `essentials/v1/{thingName}/evt/help/requested` out; `essentials/v1/{thingName}/cmd/help/respond` in, answered on `.../accepted` or `.../rejected` | 0.5.0 |
+    | `comm-status` | state | shadow `device-push`, section `devices`, slots `d1` to `d16` for the devices `features.comm-status.devices` lists | 0.1.0; slots and `key` in 0.4.0 (before: keyed by device key) |
+    | `rating` | event | `device-push/v1/{thingName}/evt/rating/feedback-received` | 0.2.0; `deviceName` added in 0.3.0 |
+    | `debug-level` | desired | shadow `device-push`, the fixed path `debug.level` | 0.3.0; fixed path in 0.4.0 (before: `debug.{iotpushKey}.level`) |
+    | `help` | event and command | `device-push/v1/{thingName}/evt/help/requested` out; `device-push/v1/{thingName}/cmd/help/respond` in, answered on `.../accepted` or `.../rejected` | 0.5.0 |
+
+    **0.6.0 (breaking):** the wire names are now vendor-neutral. Shadow `essentials-push` became `device-push`, and the topic prefix `essentials/v1/` became `device-push/v1/`. Portal calls the feature Device Push; the same contract is meant for any device Portal accepts pushed data from. Nothing else changed.
   tags:
     - name: shadow
       description: State kept in a named shadow.
@@ -81,8 +83,8 @@ servers:
 
 channels:
   pushShadowUpdate:
-    address: $aws/things/{thingName}/shadow/name/essentials-push/update
-    title: essentials-push shadow update
+    address: $aws/things/{thingName}/shadow/name/device-push/update
+    title: device-push shadow update
     description: |
       Processor publishes `{"state": {"reported": {...}}}`: in full at every connect (with `schemaVersion`), then only
       the keys that changed, collected for about a second into one update. `null` deletes an entry or a whole section.
@@ -93,8 +95,8 @@ channels:
       pushReported: { $ref: '#/components/messages/pushReported' }
     tags: [{ name: shadow }]
   pushShadowUpdateAccepted:
-    address: $aws/things/{thingName}/shadow/name/essentials-push/update/accepted
-    title: essentials-push update accepted
+    address: $aws/things/{thingName}/shadow/name/device-push/update/accepted
+    title: device-push update accepted
     description: AWS confirms an update, the processor's or Portal's, with the new `version` (standard shadow response document). The processor keeps its copy of `desired` from it, for the 8 KB size check.
     parameters:
       thingName: { $ref: '#/components/parameters/thingName' }
@@ -102,8 +104,8 @@ channels:
       shadowAccepted: { $ref: '#/components/messages/shadowAccepted' }
     tags: [{ name: shadow }]
   pushShadowUpdateRejected:
-    address: $aws/things/{thingName}/shadow/name/essentials-push/update/rejected
-    title: essentials-push update rejected
+    address: $aws/things/{thingName}/shadow/name/device-push/update/rejected
+    title: device-push update rejected
     description: AWS rejects an update (bad JSON, over 8 KB, version conflict). Standard shadow error document. Logged and counted.
     parameters:
       thingName: { $ref: '#/components/parameters/thingName' }
@@ -111,8 +113,8 @@ channels:
       shadowRejected: { $ref: '#/components/messages/shadowRejected' }
     tags: [{ name: shadow }]
   pushShadowUpdateDelta:
-    address: $aws/things/{thingName}/shadow/name/essentials-push/update/delta
-    title: essentials-push delta
+    address: $aws/things/{thingName}/shadow/name/device-push/update/delta
+    title: device-push delta
     description: AWS sends the fields of `desired` that differ from `reported`, under `state`, as `{section}.{key}.{field}` (or `{section}.{field}` for a one-entry section such as `debug`). The processor hands each entry to the desired feature that owns the section, then reports what it applied.
     parameters:
       thingName: { $ref: '#/components/parameters/thingName' }
@@ -120,8 +122,8 @@ channels:
       pushDelta: { $ref: '#/components/messages/pushDelta' }
     tags: [{ name: shadow }]
   pushShadowGet:
-    address: $aws/things/{thingName}/shadow/name/essentials-push/get
-    title: essentials-push get
+    address: $aws/things/{thingName}/shadow/name/device-push/get
+    title: device-push get
     description: Empty publish, at every connect after the full report, and when the shadow is first used while connected.
     parameters:
       thingName: { $ref: '#/components/parameters/thingName' }
@@ -129,8 +131,8 @@ channels:
       shadowGet: { $ref: '#/components/messages/shadowGet' }
     tags: [{ name: shadow }]
   pushShadowGetAccepted:
-    address: $aws/things/{thingName}/shadow/name/essentials-push/get/accepted
-    title: essentials-push document
+    address: $aws/things/{thingName}/shadow/name/device-push/get/accepted
+    title: device-push document
     description: The whole shadow document (`state.desired`, `state.reported`, `state.delta`, `version`, `metadata`). The processor applies `desired`, deletes entries it no longer reports in its own sections, and deletes the sections of features switched off.
     parameters:
       thingName: { $ref: '#/components/parameters/thingName' }
@@ -138,8 +140,8 @@ channels:
       shadowDocument: { $ref: '#/components/messages/shadowDocument' }
     tags: [{ name: shadow }]
   pushShadowGetRejected:
-    address: $aws/things/{thingName}/shadow/name/essentials-push/get/rejected
-    title: essentials-push get rejected
+    address: $aws/things/{thingName}/shadow/name/device-push/get/rejected
+    title: device-push get rejected
     description: AWS answers the get with an error. Code 404 means the shadow has no document yet (logged as information); anything else is logged as a warning.
     parameters:
       thingName: { $ref: '#/components/parameters/thingName' }
@@ -147,7 +149,7 @@ channels:
       shadowRejected: { $ref: '#/components/messages/shadowRejected' }
     tags: [{ name: shadow }]
   ratingFeedbackReceived:
-    address: essentials/v1/{thingName}/evt/rating/feedback-received
+    address: device-push/v1/{thingName}/evt/rating/feedback-received
     title: Session rating received
     description: |
       One message per session rating a room takes (thumbs up or down, or no answer), sent when the room receives it.
@@ -158,7 +160,7 @@ channels:
       ratingFeedbackReceived: { $ref: '#/components/messages/ratingFeedbackReceived' }
     tags: [{ name: event }]
   helpRequested:
-    address: essentials/v1/{thingName}/evt/help/requested
+    address: device-push/v1/{thingName}/evt/help/requested
     title: Help requested
     description: |
       One message per help request a room makes, sent when it is made. Feature `help`, from any device with
@@ -169,7 +171,7 @@ channels:
       helpRequested: { $ref: '#/components/messages/helpRequested' }
     tags: [{ name: event }]
   helpRespond:
-    address: essentials/v1/{thingName}/cmd/help/respond
+    address: device-push/v1/{thingName}/cmd/help/respond
     title: Answer a help request
     description: |
       An answer for a room, usually to one of its help requests. The processor hands the text to the room
@@ -180,7 +182,7 @@ channels:
       helpRespond: { $ref: '#/components/messages/helpRespond' }
     tags: [{ name: command }]
   helpRespondAccepted:
-    address: essentials/v1/{thingName}/cmd/help/respond/accepted
+    address: device-push/v1/{thingName}/cmd/help/respond/accepted
     title: Help answer accepted
     description: The room has the answer. `correlationId` is the command's `messageId`.
     parameters:
@@ -189,7 +191,7 @@ channels:
       commandAccepted: { $ref: '#/components/messages/commandAccepted' }
     tags: [{ name: command }]
   helpRespondRejected:
-    address: essentials/v1/{thingName}/cmd/help/respond/rejected
+    address: device-push/v1/{thingName}/cmd/help/respond/rejected
     title: Help answer rejected
     description: The answer was not handed to the room; `data.reason` says why. `correlationId` is the command's `messageId` when it had a valid one.
     parameters:
@@ -202,7 +204,7 @@ operations:
   reportPushShadow:
     action: send
     channel: { $ref: '#/channels/pushShadowUpdate' }
-    title: Report the essentials-push sections
+    title: Report the device-push sections
     summary: '`devices` (comm-status) on every status change, `debug` (debug-level) after each applied change, and all of it in full at connect.'
     bindings: { mqtt: { qos: 1, retain: false } }
   receiveUpdateAccepted:
@@ -265,7 +267,7 @@ components:
   messages:
     pushReported:
       name: pushReported
-      title: essentials-push reported
+      title: device-push reported
       summary: '`devices`: comm status and identity per listed device, in slots `d1` to `d16`. `debug`: the program''s console debug level at `debug.level`.'
       contentType: application/json
       payload:
@@ -316,7 +318,7 @@ components:
                 devices: null
     pushDelta:
       name: pushDelta
-      title: essentials-push delta
+      title: device-push delta
       summary: The fields of desired that differ from reported, by section (and key, in a section with one entry per key).
       contentType: application/json
       payload:
@@ -483,7 +485,7 @@ components:
           summary: The get reply for a shadow never written.
           payload:
             code: 404
-            message: "No shadow exists with name: 'essentials-push'"
+            message: "No shadow exists with name: 'device-push'"
     shadowGet:
       name: shadowGet
       title: Shadow get (empty)

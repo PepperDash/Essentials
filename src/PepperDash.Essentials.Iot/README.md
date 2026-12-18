@@ -56,7 +56,7 @@ commands, to try `rating` and `help` without a panel.
    left out of what is sent.
 3. **Write the feature class** in `Features/`:
    - State or desired: pick the shadow from `IotShadow` and a section key the feature owns alone. A new shadow is named
-     `essentials-{feature}` and added to `IotShadow.All` (see the naming rule in `IotShadow`). Override `EntryKey` if
+     `device-push-{feature}` and added to `IotShadow.All` (see the naming rule in `IotShadow`). Override `EntryKey` if
      the entry must sit at a fixed path on every processor (as `comm-status` uses slots `d1` to `d16`).
    - Event: declare each event as a static `IotEventDefinition<TData>(name, "1.0", validate)`.
    - Command: declare each command as a static `IotCommandDefinition<TData>(name, "1.0", validate)` and add it in the
@@ -146,7 +146,7 @@ IoT setting.
 - A listed key with no such device, or a listed device without the feature's interface, is logged as a warning once
   all devices are loaded, and skipped. An unknown feature key is logged and ignored.
 
-`comm-status` keeps the order of its `devices`: the first in slot `devices.d1` of the `essentials-push` shadow, up to
+`comm-status` keeps the order of its `devices`: the first in slot `devices.d1` of the `device-push` shadow, up to
 `devices.d16`. A key listed twice is logged, and the slots of skipped keys stay empty.
 
 ## Certificates

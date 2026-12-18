@@ -26,7 +26,7 @@ internal sealed class RatedRoom : EssentialsDevice, IHasSessionFeedback
 /// </summary>
 public class RatingFeatureTests
 {
-    private const string Topic = "essentials/v1/test-ggv2-company-device/evt/rating/feedback-received";
+    private const string Topic = "device-push/v1/test-ggv2-company-device/evt/rating/feedback-received";
 
     private static readonly IotFeatureFactoryEntry Entry =
         new(typeof(IHasSessionFeedback), RatingFeature.FeatureName, d => new RatingFeature(d));

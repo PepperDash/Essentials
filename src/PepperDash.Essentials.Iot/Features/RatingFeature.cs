@@ -60,7 +60,7 @@ internal sealed class FeedbackUser
 
 /// <summary>
 /// Event feature <c>rating</c>: sends <c>rating.feedback-received</c> once for every session rating a device with
-/// <see cref="IHasSessionFeedback"/> raises, on <c>essentials/v1/{thing}/evt/rating/feedback-received</c>.
+/// <see cref="IHasSessionFeedback"/> raises, on <c>device-push/v1/{thing}/evt/rating/feedback-received</c>.
 /// </summary>
 /// <remarks>
 /// Every rating is sent as the device raised it, including <see cref="eSessionRating.None"/> and one with nobody

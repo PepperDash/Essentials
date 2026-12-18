@@ -10,7 +10,7 @@ using Serilog.Events;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// The program's entry: the whole <c>debug</c> section of the <c>essentials-push</c> shadow, the same shape in
+/// The program's entry: the whole <c>debug</c> section of the <c>device-push</c> shadow, the same shape in
 /// <c>desired</c> and <c>reported</c> (spec 0.4.0, <c>debug-level.json</c>).
 /// </summary>
 internal sealed class DebugLevelEntry
@@ -25,7 +25,7 @@ internal sealed class DebugLevelEntry
 
 /// <summary>
 /// Desired feature <c>debug-level</c>, the worked example of a desired feature: Portal sets the program's console debug
-/// level (the level <c>appdebug</c> sets) by writing <c>desired.debug.level</c> in the <c>essentials-push</c> shadow;
+/// level (the level <c>appdebug</c> sets) by writing <c>desired.debug.level</c> in the <c>device-push</c> shadow;
 /// the processor applies it and reports the level it now has at <c>reported.debug.level</c>.
 /// </summary>
 /// <remarks>
@@ -54,7 +54,7 @@ internal sealed class DebugLevelFeature : IotDesiredFeature<DebugLevelEntry>
     /// <summary>
     /// The shadow the feature writes.
     /// </summary>
-    public static readonly IotShadow FeatureShadow = IotShadow.EssentialsPush;
+    public static readonly IotShadow FeatureShadow = IotShadow.DevicePush;
 
     /// <summary>
     /// The level names accepted, most verbose first: the Essentials debug levels.

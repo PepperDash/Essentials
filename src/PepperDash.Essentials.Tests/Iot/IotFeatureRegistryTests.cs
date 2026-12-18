@@ -43,7 +43,7 @@ public sealed class IotFeatureRegistryTests : IDisposable
     /// <summary>A processor-level test feature: on for every qualifying device when its key is named.</summary>
     private static readonly IotFeatureFactoryEntry ProcessorReadingEntry = new(typeof(ITestReading), "proc-reading",
         d => new ReadingStateFeature(d, "proc-reading", "proc-readings"),
-        shadow: IotShadow.EssentialsPush, sectionKey: "proc-readings", deviceScoped: false);
+        shadow: IotShadow.DevicePush, sectionKey: "proc-readings", deviceScoped: false);
 
     private static IotPushConfig Config(params (string feature, string[]? devices)[] features) => new()
     {
@@ -219,7 +219,7 @@ public sealed class IotFeatureRegistryTests : IDisposable
     public void TwoFeaturesClaimingTheSameSectionOfAShadow_OnlyTheFirstIsAdded()
     {
         var rival = new IotFeatureFactoryEntry(typeof(ITestReading), "rival", d => new ReadingStateFeature(d, "rival", "readings"),
-            shadow: IotShadow.EssentialsPush, sectionKey: "readings");
+            shadow: IotShadow.DevicePush, sectionKey: "readings");
         var controller = IotTest.Controller(new FakeSink(), new[] { IotTest.Config("dev1", null) },
             new[] { IotTest.ReadingEntry, rival });
 
@@ -232,7 +232,7 @@ public sealed class IotFeatureRegistryTests : IDisposable
     public void AFactoryWhoseFeatureKeyDoesNotMatchItsEntry_IsNotAdded()
     {
         var mislabelled = new IotFeatureFactoryEntry(typeof(ITestReading), "other", d => new ReadingStateFeature(d),
-            shadow: IotShadow.EssentialsPush, sectionKey: "readings");
+            shadow: IotShadow.DevicePush, sectionKey: "readings");
         var controller = IotTest.Controller(new FakeSink(), new[] { IotTest.Config("dev1", null) },
             new[] { mislabelled });
 

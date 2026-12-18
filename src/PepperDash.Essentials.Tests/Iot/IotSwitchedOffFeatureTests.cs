@@ -13,7 +13,7 @@ namespace PepperDash.Essentials.Tests.Iot;
 /// </summary>
 public class IotSwitchedOffFeatureTests
 {
-    private const string Shadow = "$aws/things/test-ggv2-company-device/shadow/name/essentials-push";
+    private const string Shadow = "$aws/things/test-ggv2-company-device/shadow/name/device-push";
 
     private static (FakeSink sink, IotFeatureController controller) Create(
         IEnumerable<string> features, IEnumerable<IotFeatureFactoryEntry>? entries = null)
@@ -82,7 +82,7 @@ public class IotSwitchedOffFeatureTests
         sink.Connect();
 
         ReceiveDocument(sink, new { reported = new { schemaVersion = "1.0" } });
-        sink.ReceiveShadow("get/rejected", new { code = 404, message = "No shadow exists with name: 'essentials-push'" });
+        sink.ReceiveShadow("get/rejected", new { code = 404, message = "No shadow exists with name: 'device-push'" });
 
         sink.ShadowUpdates.Should().BeEmpty();
     }
@@ -114,7 +114,7 @@ public class IotSwitchedOffFeatureTests
     {
         var twin = new IotFeatureFactoryEntry(typeof(ITestReading), "reading-twin",
             d => new ReadingStateFeature(d, "reading-twin", "readings"),
-            shadow: IotShadow.EssentialsPush, sectionKey: "readings");
+            shadow: IotShadow.DevicePush, sectionKey: "readings");
         var (sink, _) = Create(new[] { "reading" }, new[] { IotTest.ReadingEntry, twin });
         sink.Connect();
         sink.Sent.Clear();
@@ -139,7 +139,7 @@ public class IotSwitchedOffFeatureTests
     public void AFeatureThatWritesSomewhereElseThanItsRegistryEntrySays_IsNotAdded()
     {
         var wrong = new IotFeatureFactoryEntry(typeof(ITestReading), ReadingStateFeature.FeatureName,
-            d => new ReadingStateFeature(d), shadow: IotShadow.EssentialsPush, sectionKey: "elsewhere");
+            d => new ReadingStateFeature(d), shadow: IotShadow.DevicePush, sectionKey: "elsewhere");
         var (_, controller) = Create(new[] { "reading" }, new[] { wrong });
 
         controller.Features.Should().BeEmpty();
@@ -159,7 +159,7 @@ public class IotSwitchedOffFeatureTests
     public void AnEntryWithAShadowButNoSection_OrASectionButNoShadow_IsRefused()
     {
         var noSection = () => new IotFeatureFactoryEntry(typeof(ITestReading), "reading", d => new ReadingStateFeature(d),
-            shadow: IotShadow.EssentialsPush);
+            shadow: IotShadow.DevicePush);
         var noShadow = () => new IotFeatureFactoryEntry(typeof(ITestReading), "reading", d => new ReadingStateFeature(d),
             sectionKey: "readings");
 
@@ -172,7 +172,7 @@ public class IotSwitchedOffFeatureTests
     {
         var commStatus = IotFeatureFactoryRegistry.Entries.Single(e => e.FeatureKey == CommStatusFeature.FeatureName);
 
-        commStatus.Shadow.Should().BeSameAs(IotShadow.EssentialsPush);
+        commStatus.Shadow.Should().BeSameAs(IotShadow.DevicePush);
         commStatus.SectionKey.Should().Be("devices");
         IotFeatureFactoryRegistry.Entries.Single(e => e.FeatureKey == RatingFeature.FeatureName).Shadow.Should().BeNull();
     }

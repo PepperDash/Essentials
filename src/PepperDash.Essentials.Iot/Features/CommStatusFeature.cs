@@ -9,7 +9,7 @@ using PepperDash.Essentials.Core.DeviceInfo;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// One device's entry under <c>devices.d{n}</c> of the <c>essentials-push</c> shadow, <c>n</c> being the device's
+/// One device's entry under <c>devices.d{n}</c> of the <c>device-push</c> shadow, <c>n</c> being the device's
 /// position in the <c>iotpush</c> config's <c>features.comm-status.devices</c> (spec 0.4.0, <c>devices-state.json</c>). Null
 /// properties are left out.
 /// </summary>
@@ -83,7 +83,7 @@ internal sealed class CommStatusIdentity
 
 /// <summary>
 /// State feature <c>comm-status</c>: a device's communication status and identity, under <c>devices.d{n}</c> of the
-/// <c>essentials-push</c> shadow. Only the devices the <c>iotpush</c> config's <c>features.comm-status.devices</c> lists, in
+/// <c>device-push</c> shadow. Only the devices the <c>iotpush</c> config's <c>features.comm-status.devices</c> lists, in
 /// order: the first under <c>devices.d1</c>, up to <see cref="MaxDevices"/>. Each must have
 /// <see cref="ICommunicationMonitor"/> or <see cref="IOnline"/>; identity comes from <see cref="IDeviceInfoProvider"/>
 /// when the device has it.
@@ -113,7 +113,7 @@ internal sealed class CommStatusFeature : IotStateFeature<CommStatusEntry>
     /// <summary>
     /// The shadow the feature writes.
     /// </summary>
-    public static readonly IotShadow FeatureShadow = IotShadow.EssentialsPush;
+    public static readonly IotShadow FeatureShadow = IotShadow.DevicePush;
 
     private readonly string _slot;
     private readonly string _deviceType;

@@ -92,7 +92,7 @@ internal sealed class OnlineOnlyDevice : EssentialsDevice, IOnline
 
 /// <summary>
 /// The <c>comm-status</c> feature: the devices the iotpush config's <c>features.comm-status.devices</c> lists, each under
-/// <c>devices.d{n}</c> of the essentials-push shadow by its position, changes only, and a slot no longer held deleted
+/// <c>devices.d{n}</c> of the device-push shadow by its position, changes only, and a slot no longer held deleted
 /// with a null at connect.
 /// </summary>
 // Serialized with the other tests that replace the global logger.
@@ -695,7 +695,7 @@ public sealed class CommStatusFeatureTests : IDisposable
 
         var config = Listing(new[] { "x", "d" });
         var feature = entry.Factory(new OnlineOnlyDevice("d"), config).Should().BeOfType<CommStatusFeature>().Subject;
-        feature.Shadow.Should().Be(IotShadow.EssentialsPush);
+        feature.Shadow.Should().Be(IotShadow.DevicePush);
         feature.SectionKey.Should().Be("devices");
         feature.EntryKey.Should().Be("d2");
 

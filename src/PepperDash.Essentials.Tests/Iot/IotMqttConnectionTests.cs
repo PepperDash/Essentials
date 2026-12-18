@@ -281,7 +281,7 @@ public class IotMqttConnectionTests : IDisposable
         _broker.Clients.Should().ContainSingle();
     }
 
-    private static string Delta => $"$aws/things/{ThingName}/shadow/name/essentials-push/update/delta";
+    private static string Delta => $"$aws/things/{ThingName}/shadow/name/device-push/update/delta";
 
     [Fact]
     public void Subscribes_before_connected_is_raised_and_again_at_every_connect()
@@ -465,10 +465,10 @@ public class IotPushDeviceTests : IDisposable
         _device.StartConnection();
         WaitUntil(() => _device.IsConnected, "connect");
 
-        ((IIotSink)_device).Publish($"$aws/things/{ThingName}/shadow/name/essentials-push/update", "{\"state\":{}}", 1);
+        ((IIotSink)_device).Publish($"$aws/things/{ThingName}/shadow/name/device-push/update", "{\"state\":{}}", 1);
 
         // The get at connect (for the switched-off comm-status section) may also be there.
-        WaitUntil(() => _broker.Published.Any(p => p.Topic == $"$aws/things/{ThingName}/shadow/name/essentials-push/update"),
+        WaitUntil(() => _broker.Published.Any(p => p.Topic == $"$aws/things/{ThingName}/shadow/name/device-push/update"),
             "publish");
     }
 }

@@ -12,7 +12,7 @@ namespace PepperDash.Essentials.Tests.Iot;
 /// </summary>
 public class IotDesiredFeatureTests
 {
-    private const string Shadow = "$aws/things/test-ggv2-company-device/shadow/name/essentials-push";
+    private const string Shadow = "$aws/things/test-ggv2-company-device/shadow/name/device-push";
 
     private readonly FakeSink _sink = new();
 
@@ -211,7 +211,7 @@ public class IotDesiredFeatureTests
     public void AFeatureThatThrowsWhileApplying_DoesNotStopTheNextMessage()
     {
         var throwing = new IotFeatureFactoryEntry(typeof(ITestLevel), "level", d => new ThrowingLevelFeature(d),
-            shadow: IotShadow.EssentialsPush, sectionKey: "levels");
+            shadow: IotShadow.DevicePush, sectionKey: "levels");
         var controller = IotTest.Controller(_sink, new[] { IotTest.Config("dev1", null) }, new[] { throwing });
         controller.AddFeaturesForDevice(new LevelDevice("dev1"));
         _sink.Connect();
@@ -243,7 +243,7 @@ public class IotDesiredFeatureTests
         var (_, device, _) = Create();
         _sink.Connect();
 
-        _sink.ReceiveShadow("get/rejected", new { code = 404, message = "No shadow exists with name: 'essentials-push'" });
+        _sink.ReceiveShadow("get/rejected", new { code = 404, message = "No shadow exists with name: 'device-push'" });
         _sink.ReceiveShadow("update/rejected", new { code = 400, message = "Payload contains invalid json" });
         _sink.ReceiveShadow("update/accepted", new { state = new { reported = new { levels = new { dev1 = new { level = 10 } } } }, version = 9 });
 
@@ -315,7 +315,7 @@ public class IotDesiredFeatureTests
     private sealed class ThrowingLevelFeature : IotDesiredFeature<LevelEntry>
     {
         public ThrowingLevelFeature(PepperDash.Essentials.Core.EssentialsDevice device)
-            : base("level", IotShadow.EssentialsPush, "levels", device) { }
+            : base("level", IotShadow.DevicePush, "levels", device) { }
 
         protected override void Start() { }
         protected override LevelEntry GetCurrentState() => new() { Level = 1 };
