@@ -70,6 +70,17 @@ public abstract class EssentialsDevice : Device
 
     private void DeviceManagerOnAllDevicesActivated(object sender, EventArgs eventArgs)
     {
+        // DeviceManager.AddDevice refuses a device whose key another device already has, but this one
+        // subscribed when it was built. It isn't part of the system, so don't let it initialize (open
+        // connections, add console commands) next to the device that has its key.
+        var registered = DeviceManager.GetDeviceForKey(Key);
+        if (registered != null && !ReferenceEquals(registered, this))
+        {
+            DeviceManager.AllDevicesActivated -= DeviceManagerOnAllDevicesActivated;
+            Debug.LogWarning(this, "Not initializing: another device with key {key} is in the device manager", Key);
+            return;
+        }
+
         Task.Run(() =>
         {
             try
