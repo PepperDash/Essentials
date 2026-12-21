@@ -63,25 +63,35 @@ public sealed class MockSetCommandTests : IDisposable
     [InlineData("power")]
     [InlineData("POWER")]
     [InlineData("PowerIsOnFeedback")]
-    [InlineData("poweronfeedback_no", false)]
     [InlineData("PowerIsOn")]
     [InlineData("IHasPowerControlWithFeedback.PowerIsOnFeedback")]
     [InlineData("ihaspowercontrolwithfeedback.powerison")]
-    public void Resolve_AcceptsNameAliasShortAndQualifiedForms(string name, bool resolves = true)
+    public void Resolve_AcceptsNameAliasShortAndQualifiedForms(string name)
     {
-        var member = MockFeedbackMembers.Resolve(_display, name, out var error);
+        var member = MockFeedbackMembers.Resolve(_display, name, out _);
 
-        if (resolves)
-        {
-            member!.Name.Should().Be("PowerIsOnFeedback");
-            member.Interface.Should().Be(typeof(IHasPowerControlWithFeedback));
-            member.Feedback.Should().BeSameAs(_display.PowerIsOnFeedback);
-        }
-        else
-        {
-            member.Should().BeNull();
-            error.Should().Contain("has no member").And.Contain("PowerIsOnFeedback");
-        }
+        member!.Name.Should().Be("PowerIsOnFeedback");
+        member.Interface.Should().Be(typeof(IHasPowerControlWithFeedback));
+        member.Feedback.Should().BeSameAs(_display.PowerIsOnFeedback);
+    }
+
+    [Fact]
+    public void Resolve_AnUnknownName_ListsTheMembers()
+    {
+        MockFeedbackMembers.Resolve(_display, "poweron_typo", out var error).Should().BeNull();
+
+        error.Should().Be("has no member 'poweron_typo'. Members: IsCoolingDownFeedback, IsWarmingUpFeedback, MuteFeedback, PowerIsOnFeedback, VolumeLevelFeedback");
+    }
+
+    [Fact]
+    public void Resolve_AnUnknownName_OnABigDevice_PointsToTheListInstead()
+    {
+        // Found on an NVX: 65 member names made one unreadable line.
+        var device = new BigDevice("nvx-1", MockFeedbackMembers.MaxMembersInError + 1);
+
+        MockFeedbackMembers.Resolve(device, "nope", out var error).Should().BeNull();
+
+        error.Should().Be($"has no member 'nope' among its {MockFeedbackMembers.MaxMembersInError + 1} (mockset nvx-1 lists them)");
     }
 
     [Fact]
@@ -215,6 +225,19 @@ public sealed class MockSetCommandTests : IDisposable
     public void MockSet_Usage(string args)
     {
         _command.MockSet(args).Should().StartWith("Usage: mockset <deviceKey> [member] [value]");
+    }
+
+    [Fact]
+    public void MockOnAgain_KeepsTheValuesAlreadySet()
+    {
+        _leases.Enable(_display.Key, null, MockSource.Console);
+        _command.MockSet($"{_display.Key} power true");
+
+        // mockon on a device already mocked replaces its lease; mock mode never turned off.
+        _leases.Enable(_display.Key, TimeSpan.FromHours(1), MockSource.Console);
+
+        _display.PowerIsOnFeedback.InTestMode.Should().BeTrue();
+        _display.PowerIsOnFeedback.BoolValue.Should().BeTrue();
     }
 
     // ---- clearing when mock mode ends ----
@@ -552,6 +575,19 @@ public sealed class MockSetCommandTests : IDisposable
         public Dictionary<uint, StringFeedback> PresetNamesFeedbacks { get; set; } = new();
         public Dictionary<string, BoolFeedback> TallyFeedbacks = new() { ["front"] = new BoolFeedback(() => false) };
         public IReadOnlyDictionary<int, IntFeedback> ReadOnlyLevels { get; } = new Dictionary<int, IntFeedback> { [3] = new IntFeedback(() => 0) };
+    }
+
+    private sealed class BigDevice : IKeyed
+    {
+        public BigDevice(string key, int count)
+        {
+            Key = key;
+            for (var i = 0; i < count; i++)
+                Levels[i] = new IntFeedback(() => 0);
+        }
+
+        public string Key { get; }
+        public Dictionary<int, IntFeedback> Levels { get; } = new();
     }
 
     private sealed class RecordingConsole : ICrestronConsole

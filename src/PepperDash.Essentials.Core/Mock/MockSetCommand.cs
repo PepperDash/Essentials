@@ -7,8 +7,8 @@ using PepperDash.Core.Abstractions;
 namespace PepperDash.Essentials.Core.Mock;
 
 /// <summary>
-/// The <c>mockset</c> console command: sets a mocked device's feedback value by interface member,
-/// such as <c>mockset display-1 power true</c>.
+/// The <c>mockset</c> console command: sets a feedback value on a device in mock mode, such as
+/// <c>mockset display-1 power true</c>. <see cref="MockFeedbackMembers"/> finds the device's feedbacks.
 /// </summary>
 /// <remarks>
 /// The device must be in mock mode, so a test value can never outlive a lease. When the lease ends,
@@ -16,9 +16,6 @@ namespace PepperDash.Essentials.Core.Mock;
 /// </remarks>
 public class MockSetCommand
 {
-    /// <summary>The text that names this entry point in <c>[MOCK]</c> log lines.</summary>
-    public const string LogSource = "mockset";
-
     private readonly MockLeaseManager _leases;
     private readonly Func<string, IKeyed> _findDevice;
 
@@ -75,7 +72,7 @@ public class MockSetCommand
         MockFeedbackMembers.SetTestValue(member, value);
 
         var valueText = member.Kind == MockValueKind.Bool ? ((bool)value ? "true" : "false") : value.ToString();
-        MockLog.Write(found.Key, $"mocking {member.Name} = {valueText} (source: {LogSource})", MockSource.Console, member.Name, value);
+        MockLog.Write(found.Key, $"mocking {member.Name} = {valueText} (source: {MockSource.Console})", MockSource.Console, member.Name, value);
 
         return $"{found.Key}: {member.Name} = {member.DescribeValue()}";
     }
@@ -117,7 +114,7 @@ public class MockSetCommand
         switch (kind)
         {
             case MockValueKind.Bool: return "true or false (on/off, yes/no and 1/0 also work)";
-            case MockValueKind.Int: return "a whole number, such as 32767 (volume runs 0 to 65535)";
+            case MockValueKind.Int: return "a whole number, such as 50";
             default: return "any text";
         }
     }

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using PepperDash.Core;
 
 namespace PepperDash.Essentials.Core.Mock;
 
@@ -108,6 +109,9 @@ public sealed class MockFeedbackMember
 /// </remarks>
 public static class MockFeedbackMembers
 {
+    /// <summary>A device with more members than this gets a pointer to the list, not the list, when a name doesn't match.</summary>
+    public const int MaxMembersInError = 12;
+
     /// <summary>Short names for the most-used members.</summary>
     public static readonly IReadOnlyDictionary<string, string> Aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
@@ -251,7 +255,10 @@ public static class MockFeedbackMembers
             return null;
         }
 
-        error = $"has no member '{name}'. Members: {string.Join(", ", members.Select(m => m.Name).Distinct())}";
+        // A big device (an NVX has 65 members) would make the full list one unreadable line.
+        error = members.Count <= MaxMembersInError
+            ? $"has no member '{name}'. Members: {string.Join(", ", members.Select(m => m.Name).Distinct())}"
+            : $"has no member '{name}' among its {members.Count} (mockset {(device as IKeyed)?.Key ?? "<deviceKey>"} lists them)";
         return null;
     }
 

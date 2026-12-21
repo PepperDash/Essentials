@@ -353,7 +353,9 @@ Mock mode off for 2 devices.
 
 ### `mockset:[slot] [deviceKey] [member (optional)] [value (optional)]`
 
-Sets a feedback value on a device in mock mode. Bridges, Mobile Control and the debug app all see the value, and it wins over the device's own until mock mode ends for the device. Then, by `mockoff`, `mockclearall` or the lease expiring, every value set this way returns to the device's live value.
+Sets a feedback value on a device in mock mode. Bridges, Mobile Control and the debug app all see the value. It wins over the device's own, even when the device reports a change, until mock mode ends for the device. Then, by `mockoff`, `mockclearall` or the lease expiring, every value set this way returns to the device's live value.
+
+A repeat `mockon` on a mocked device keeps the values set. A program restart keeps the lease but not the values: the device starts with new feedbacks, so set them again.
 
 The member is a feedback the device exposes. `mockset` looks for it in four places, so it works with plugin devices as well as Essentials' own:
 
@@ -377,7 +379,7 @@ Values:
 | Kind | Accepts |
 |---|---|
 | bool | `true`/`false`, `on`/`off`, `yes`/`no`, `1`/`0` |
-| int | a whole number; volume runs 0 to 65535 |
+| int | a whole number. Volume is 0 to 65535 on most Essentials devices, but some plugins use their own range (a Samsung display takes 0 to 100). |
 | string | any text |
 
 With only a device key, `mockset` lists the device's members, their kinds, current values and what declares each one.
@@ -388,11 +390,12 @@ display-1: PowerIsOnFeedback = true (mocked)
 
 CP4N>mockset:1 display-1
 display-1 members (mockset display-1 <member> <value>):
-  IsCoolingDownFeedback  bool  false               IWarmingCooling
-  IsWarmingUpFeedback    bool  false               IWarmingCooling
-  MuteFeedback           bool  false               IBasicVolumeWithFeedback
-  PowerIsOnFeedback      bool  true (mocked)       IHasPowerControlWithFeedback
-  VolumeLevelFeedback    int   32768               IBasicVolumeWithFeedback
+  CurrentInputFeedback   string  ""                  MockDisplay
+  IsCoolingDownFeedback  bool    false               IWarmingCooling
+  IsWarmingUpFeedback    bool    false               IWarmingCooling
+  MuteFeedback           bool    false               IBasicVolumeWithFeedback
+  PowerIsOnFeedback      bool    true (mocked)       IHasPowerControlWithFeedback
+  VolumeLevelFeedback    int     32768               IBasicVolumeWithFeedback
   Short names: power = PowerIsOnFeedback, volume = VolumeLevelFeedback, mute = MuteFeedback, warming = IsWarmingUpFeedback, cooling = IsCoolingDownFeedback
 
 CP4N>mockset:1 display-2 power true
