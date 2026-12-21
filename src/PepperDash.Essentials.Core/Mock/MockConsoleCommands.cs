@@ -54,7 +54,8 @@ public class MockConsoleCommands
         void Add(Func<string, string> command, string name, string help) =>
             console.AddNewConsoleCommand(args => console.ConsoleCommandResponse(Run(command, args)), name, help, AccessLevel);
 
-        Add(MockOn, "mockon", "Puts a device in mock mode: mockon <deviceKey> [duration] [note]. Durations " + MockDuration.Examples);
+        // Crestron allows 79 bytes of help text; longer text is cut short. "mockon ?" gives the details.
+        Add(MockOn, "mockon", "Puts a device in mock mode: mockon <deviceKey> [duration] [note]");
         Add(MockOff, "mockoff", "Takes a device out of mock mode: mockoff <deviceKey>");
         Add(MockExtend, "mockextend", "Extends a device's mock mode: mockextend <deviceKey> <duration>");
         Add(MockList, "mocklist", "Lists the devices in mock mode and the time each has left");

@@ -286,6 +286,18 @@ public sealed class MockConsoleCommandsTests : IDisposable
     }
 
     [Fact]
+    public void Register_HelpText_FitsCrestronsLimit()
+    {
+        var console = new RecordingConsole();
+
+        _commands.Register(console);
+
+        // Crestron rejects help text over 79 bytes, so Essentials cuts it short; keep it whole.
+        console.HelpTexts.Should().HaveCount(5)
+            .And.AllSatisfy(h => System.Text.Encoding.UTF8.GetByteCount(h).Should().BeLessThanOrEqualTo(79, h));
+    }
+
+    [Fact]
     public void Register_AFailingCommand_AnswersWithTheError_InsteadOfThrowing()
     {
         var throwing = new MockConsoleCommands(_leases, _ => throw new InvalidOperationException("lookup broke"), () => _now);
@@ -302,6 +314,7 @@ public sealed class MockConsoleCommandsTests : IDisposable
     {
         public Dictionary<string, Action<string>> Commands { get; } = new();
         public List<ConsoleAccessLevel> Levels { get; } = new();
+        public List<string> HelpTexts { get; } = new();
         public List<string> Responses { get; } = new();
 
         public void PrintLine(string message) { }
@@ -312,6 +325,7 @@ public sealed class MockConsoleCommandsTests : IDisposable
         {
             Commands[command] = callback;
             Levels.Add(accessLevel);
+            HelpTexts.Add(helpText);
         }
     }
 }
