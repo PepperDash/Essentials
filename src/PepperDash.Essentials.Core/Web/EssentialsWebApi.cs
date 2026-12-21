@@ -20,6 +20,10 @@ public class EssentialsWebApi : EssentialsDevice
     private readonly WebApiServer _server;
     private readonly WebApiServer _debugServer;
 
+    // Initialize runs on every config load (each ActivateAll), but this device is created once in
+    // StartSystem, so the apiPaths route and the debugappurl command must be added only once.
+    private int _routesAndCommandsAdded;
+
     ///<example>
     /// http(s)://{ipaddress}/cws/{basePath}
     /// http(s)://{ipaddress}/VirtualControl/Rooms/{roomId}/cws/{basePath}
@@ -287,14 +291,20 @@ public class EssentialsWebApi : EssentialsDevice
     /// </summary>
     protected override void Initialize()
     {
-        AddRoute(new HttpCwsRoute("apiPaths")
+        // A second load (the go command, the web API's loadConfig) calls this again; adding the
+        // route twice throws "An item with the same key has already been added. Key: apiPaths".
+        // Starting the servers again is harmless: WebApiServer.Start returns once registered.
+        if (System.Threading.Interlocked.Exchange(ref _routesAndCommandsAdded, 1) == 0)
         {
-            Name = "GetPaths",
-            RouteHandler = new GetRoutesHandler(_server.GetRouteCollection(), BasePath)
-        });
+            AddRoute(new HttpCwsRoute("apiPaths")
+            {
+                Name = "GetPaths",
+                RouteHandler = new GetRoutesHandler(_server.GetRouteCollection(), BasePath)
+            });
 
-        CrestronConsole.AddNewConsoleCommand(s => CrestronConsole.ConsoleCommandResponse(GetDebugAppUrl()),
-            "debugappurl", "Prints the URL for the Developer Tools Web App", ConsoleAccessLevelEnum.AccessOperator);
+            CrestronConsole.AddNewConsoleCommand(s => CrestronConsole.ConsoleCommandResponse(GetDebugAppUrl()),
+                "debugappurl", "Prints the URL for the Developer Tools Web App", ConsoleAccessLevelEnum.AccessOperator);
+        }
 
         // If running on an appliance
         if (CrestronEnvironment.DevicePlatform == eDevicePlatform.Appliance)
