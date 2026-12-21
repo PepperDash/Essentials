@@ -260,10 +260,91 @@ public sealed class MockSetCommandTests : IDisposable
 
         var cleared = MockFeedbackMembers.ClearTestValues(device, (name, _) => errors.Add(name));
 
-        cleared.Should().BeEquivalentTo("healthy", "broken");
-        errors.Should().Equal("broken");
+        cleared.Should().BeEquivalentTo("Healthy", "Broken");
+        errors.Should().Equal("Broken");
         device.Healthy.InTestMode.Should().BeFalse();
         device.Broken.InTestMode.Should().BeFalse("test mode is off even though the live value couldn't be read");
+    }
+
+    // ---- plugin-style devices: class members and the Feedbacks collection ----
+
+    [Fact]
+    public void Find_AlsoListsClassPropertiesFieldsAndKeyedFeedbacks_WithWhereEachCameFrom()
+    {
+        var device = new PluginStyleProjector("projector-1");
+
+        var members = MockFeedbackMembers.Find(device).ToDictionary(m => m.Name);
+
+        members.Keys.Should().BeEquivalentTo(
+            "PowerIsOnFeedback", "LampHoursFeedback", "VideoMuteIsOn", "SerialNumber", "output-1-sync", "output-2-sync");
+
+        members["PowerIsOnFeedback"].Source.Should().Be(MockMemberSource.Interface, "an interface wins over the class property for the same feedback");
+        members["LampHoursFeedback"].Source.Should().Be(MockMemberSource.Class);
+        members["LampHoursFeedback"].Origin.Should().Be(nameof(PluginStyleProjector));
+        members["SerialNumber"].Source.Should().Be(MockMemberSource.Class, "public fields count too");
+        members["SerialNumber"].Kind.Should().Be(MockValueKind.String);
+        members["output-1-sync"].Source.Should().Be(MockMemberSource.FeedbacksCollection);
+        members["output-1-sync"].QualifiedName.Should().Be("Feedbacks.output-1-sync");
+    }
+
+    [Fact]
+    public void Find_SkipsFeedbacksCollectionEntriesWithNoKey_AndGettersThatThrow()
+    {
+        var device = new PluginStyleProjector("projector-2");
+
+        MockFeedbackMembers.Find(device).Select(m => m.Feedback).Should().NotContain(device.Unkeyed);
+        MockFeedbackMembers.Find(device).Select(m => m.Name).Should().NotContain("Broken");
+    }
+
+    [Theory]
+    [InlineData("LampHours")]
+    [InlineData("lamphoursfeedback")]
+    [InlineData("PluginStyleProjector.LampHoursFeedback")]
+    public void Resolve_FindsAClassProperty(string name)
+    {
+        var device = new PluginStyleProjector("projector-3");
+
+        MockFeedbackMembers.Resolve(device, name, out _)!.Feedback.Should().BeSameAs(device.LampHoursFeedback);
+    }
+
+    [Fact]
+    public void Resolve_AcceptsTheDevfbKey_WhenItDiffersFromThePropertyName()
+    {
+        var device = new PluginStyleProjector("projector-4");
+
+        // devfb shows the power feedback by its key, "PowerOnFeedback".
+        MockFeedbackMembers.Resolve(device, "PowerOnFeedback", out _)!.Name.Should().Be("PowerIsOnFeedback");
+    }
+
+    [Fact]
+    public void MockSet_SetsAndClearsAPerChannelFeedback_KeptInADictionary()
+    {
+        var device = Add(new PluginStyleProjector("projector-" + Guid.NewGuid().ToString("N")[..8]));
+        _leases.Enable(device.Key, null, MockSource.Console);
+
+        _command.MockSet($"{device.Key} output-2-sync true").Should().EndWith("output-2-sync = true (mocked)");
+        _command.MockSet($"{device.Key} LampHours 1200").Should().EndWith("LampHoursFeedback = 1200 (mocked)");
+        device.OutputSync[2].BoolValue.Should().BeTrue();
+        device.OutputSync[1].BoolValue.Should().BeFalse();
+
+        _leases.Disable(device.Key);
+
+        device.OutputSync[2].InTestMode.Should().BeFalse();
+        device.LampHoursFeedback.InTestMode.Should().BeFalse();
+        device.LampHoursFeedback.IntValue.Should().Be(350);
+    }
+
+    [Fact]
+    public void MockSet_List_ShowsWhereEachMemberCameFrom()
+    {
+        var device = Add(new PluginStyleProjector("projector-" + Guid.NewGuid().ToString("N")[..8]));
+        _leases.Enable(device.Key, null, MockSource.Console);
+
+        var answer = _command.MockSet(device.Key);
+
+        answer.Should().Contain("IHasPowerControlWithFeedback")
+            .And.Contain(nameof(PluginStyleProjector))
+            .And.Contain("Feedbacks");
     }
 
     // ---- registration ----
@@ -362,6 +443,43 @@ public sealed class MockSetCommandTests : IDisposable
         public BoolFeedback Healthy { get; } = new("healthy", () => false);
         public IntFeedback Broken { get; } = new("broken", () => throw new InvalidOperationException("device gone"));
         public FeedbackCollection<Feedback> Feedbacks { get; } = new();
+    }
+
+    /// <summary>Shaped like our EPIs: an interface feedback, class-only feedbacks, a public field and per-output feedbacks in a dictionary.</summary>
+    private sealed class PluginStyleProjector : IHasPowerControlWithFeedback, IHasFeedback
+    {
+        public PluginStyleProjector(string key)
+        {
+            Key = key;
+            PowerIsOnFeedback = new BoolFeedback("PowerOnFeedback", () => false);
+            LampHoursFeedback = new IntFeedback("LampHours", () => 350);
+            VideoMuteIsOn = new BoolFeedback(() => false);
+            for (var output = 1; output <= 2; output++)
+            {
+                OutputSync[output] = new BoolFeedback($"output-{output}-sync", () => false);
+                Feedbacks.Add(OutputSync[output]);
+            }
+
+            Feedbacks.Add(PowerIsOnFeedback);
+            Feedbacks.Add(LampHoursFeedback);
+            Feedbacks.Add(Unkeyed);
+            foreach (var feedback in Feedbacks)
+                feedback.FireUpdate();
+        }
+
+        public string Key { get; }
+        public BoolFeedback PowerIsOnFeedback { get; }
+        public IntFeedback LampHoursFeedback { get; }
+        public BoolFeedback VideoMuteIsOn { get; }
+        public StringFeedback SerialNumber = new(() => "SN-1");
+        // Not public, so only the Feedbacks collection reaches it, and with no key it has no name.
+        internal BoolFeedback Unkeyed { get; } = new(() => false);
+        public BoolFeedback Broken => throw new InvalidOperationException("not connected");
+        public Dictionary<int, BoolFeedback> OutputSync { get; } = new();
+        public FeedbackCollection<Feedback> Feedbacks { get; } = new();
+        public void PowerOn() { }
+        public void PowerOff() { }
+        public void PowerToggle() { }
     }
 
     private sealed class RecordingConsole : ICrestronConsole

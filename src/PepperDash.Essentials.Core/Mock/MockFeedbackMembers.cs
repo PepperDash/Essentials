@@ -17,28 +17,52 @@ public enum MockValueKind
     String,
 }
 
+/// <summary>Where on a device a mockable feedback was found.</summary>
+public enum MockMemberSource
+{
+    /// <summary>A property of an interface the device implements, such as <c>IHasPowerControlWithFeedback.PowerIsOnFeedback</c>.</summary>
+    Interface,
+    /// <summary>A public property or field on the device's class that no interface declares.</summary>
+    Class,
+    /// <summary>A keyed entry in the device's <c>Feedbacks</c> collection that no property exposes.</summary>
+    FeedbacksCollection,
+}
+
 /// <summary>
-/// One feedback a mocked device exposes through an interface, such as
-/// <c>IHasPowerControlWithFeedback.PowerIsOnFeedback</c>.
+/// One feedback a mocked device exposes: through an interface, as a public property or field on its
+/// class, or as a keyed entry in its <c>Feedbacks</c> collection.
 /// </summary>
 public sealed class MockFeedbackMember
 {
-    internal MockFeedbackMember(string name, Type declaringInterface, Feedback feedback, MockValueKind kind)
+    internal MockFeedbackMember(string name, MockMemberSource source, string origin, Type declaringInterface, Feedback feedback, MockValueKind kind)
     {
         Name = name;
+        Source = source;
+        Origin = origin;
         Interface = declaringInterface;
         Feedback = feedback;
         Kind = kind;
     }
 
-    /// <summary>The interface property's name, such as <c>PowerIsOnFeedback</c>.</summary>
+    /// <summary>
+    /// The member's name: the property or field name (<c>PowerIsOnFeedback</c>), or for a
+    /// <c>Feedbacks</c> collection entry its feedback key.
+    /// </summary>
     public string Name { get; }
 
-    /// <summary>The interface the property is declared on.</summary>
+    /// <summary>Where the member was found.</summary>
+    public MockMemberSource Source { get; }
+
+    /// <summary>
+    /// What declares it: the interface's name, the device class's name, or <c>Feedbacks</c>.
+    /// </summary>
+    public string Origin { get; }
+
+    /// <summary>The interface the property is declared on, or null when it isn't from an interface.</summary>
     public Type Interface { get; }
 
-    /// <summary>The name with its interface, such as <c>IHasPowerControlWithFeedback.PowerIsOnFeedback</c>.</summary>
-    public string QualifiedName => Interface.Name + "." + Name;
+    /// <summary>The name with what declares it, such as <c>IHasPowerControlWithFeedback.PowerIsOnFeedback</c>.</summary>
+    public string QualifiedName => Origin + "." + Name;
 
     /// <summary>The device's feedback object behind the property.</summary>
     public Feedback Feedback { get; }
@@ -65,12 +89,15 @@ public sealed class MockFeedbackMember
 }
 
 /// <summary>
-/// Finds a device's feedbacks through the interfaces it implements, sets their test values and clears them.
+/// Finds a device's feedbacks, sets their test values and clears them.
 /// </summary>
 /// <remarks>
-/// <para>Feedbacks are found through interface properties, not by feedback key: many devices create
-/// feedbacks with no key, or never add them to their <c>Feedbacks</c> collection. Any interface counts,
-/// including ones a plugin defines, so a device gets mocking for every interface it implements.</para>
+/// <para>Feedbacks are looked for in three places, in this order: properties of every interface the
+/// device implements (including ones a plugin defines), public properties and fields on the device's
+/// class, and keyed entries in its <c>Feedbacks</c> collection. Many plugins declare feedbacks on the
+/// class with no interface, and keep per-channel feedbacks in dictionaries that only the
+/// <c>Feedbacks</c> collection reaches. A feedback found in more than one place is listed once, under
+/// the first.</para>
 /// <para>A test value is the feedback's own <c>SetTestValue</c> state: every consumer (bridges, Mobile
 /// Control, the debug app) sees it, and it wins over the device's live value until cleared.</para>
 /// </remarks>
@@ -87,8 +114,9 @@ public static class MockFeedbackMembers
     };
 
     /// <summary>
-    /// Every feedback the device exposes through an interface property, sorted by name. A feedback
-    /// exposed by more than one interface under the same name is listed once.
+    /// Every feedback the device exposes, sorted by name: interface properties first, then public
+    /// properties and fields on its class, then keyed <c>Feedbacks</c> entries. Each feedback object is
+    /// listed once, except that two interfaces giving one feedback different names list it under both.
     /// </summary>
     public static IReadOnlyList<MockFeedbackMember> Find(object device)
     {
@@ -96,14 +124,17 @@ public static class MockFeedbackMembers
         if (device == null)
             return members;
 
-        foreach (var iface in device.GetType().GetInterfaces().OrderBy(i => i.Name, StringComparer.Ordinal))
+        var type = device.GetType();
+
+        foreach (var iface in type.GetInterfaces().OrderBy(i => i.Name, StringComparer.Ordinal))
         {
             foreach (var property in iface.GetProperties())
             {
-                if (!typeof(Feedback).IsAssignableFrom(property.PropertyType) || !property.CanRead || property.GetIndexParameters().Length > 0)
+                if (!IsFeedbackProperty(property))
                     continue;
 
-                var feedback = ReadFeedback(property, device);
+                // Through the interface's property, so explicit implementations are found too.
+                var feedback = ReadFeedback(() => property.GetValue(device));
                 if (feedback == null || !TryGetKind(feedback, out var kind))
                     continue;
 
@@ -112,17 +143,58 @@ public static class MockFeedbackMembers
                 if (members.Any(m => m.Name == property.Name && ReferenceEquals(m.Feedback, feedback)))
                     continue;
 
-                members.Add(new MockFeedbackMember(property.Name, iface, feedback, kind));
+                members.Add(new MockFeedbackMember(property.Name, MockMemberSource.Interface, iface.Name, iface, feedback, kind));
             }
         }
 
-        return members.OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase).ThenBy(m => m.Interface.Name, StringComparer.Ordinal).ToList();
+        const BindingFlags publicInstance = BindingFlags.Public | BindingFlags.Instance;
+
+        foreach (var property in type.GetProperties(publicInstance).Where(IsFeedbackProperty).OrderBy(p => p.Name, StringComparer.Ordinal))
+            AddClassMember(members, property.Name, ReadFeedback(() => property.GetValue(device)), type);
+
+        foreach (var field in type.GetFields(publicInstance).Where(f => typeof(Feedback).IsAssignableFrom(f.FieldType)).OrderBy(f => f.Name, StringComparer.Ordinal))
+            AddClassMember(members, field.Name, ReadFeedback(() => field.GetValue(device)), type);
+
+        if (device is IHasFeedback hasFeedback)
+        {
+            List<Feedback> collection = null;
+            try
+            {
+                collection = hasFeedback.Feedbacks?.ToList();
+            }
+            catch (Exception)
+            {
+                // Leave the collection out; the members found so far still work.
+            }
+
+            if (collection != null)
+            {
+                foreach (var feedback in collection)
+                {
+                    // An entry with no key has no name to set it by.
+                    if (feedback == null || string.IsNullOrWhiteSpace(feedback.Key) || !TryGetKind(feedback, out var kind))
+                        continue;
+
+                    if (members.Any(m => ReferenceEquals(m.Feedback, feedback)))
+                        continue;
+
+                    members.Add(new MockFeedbackMember(feedback.Key, MockMemberSource.FeedbacksCollection, "Feedbacks", null, feedback, kind));
+                }
+            }
+        }
+
+        return members
+            .OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(m => m.Source)
+            .ThenBy(m => m.Origin, StringComparer.Ordinal)
+            .ToList();
     }
 
     /// <summary>
-    /// Finds the member a name refers to. Accepts the property name (<c>PowerIsOnFeedback</c>), the
-    /// name without "Feedback" (<c>PowerIsOn</c>), the name with its interface
-    /// (<c>IHasPowerControlWithFeedback.PowerIsOnFeedback</c>) or an alias (<c>power</c>). Case is ignored.
+    /// Finds the member a name refers to. Accepts the member's name (<c>PowerIsOnFeedback</c>), the
+    /// name without "Feedback" (<c>PowerIsOn</c>), the name with what declares it
+    /// (<c>IHasPowerControlWithFeedback.PowerIsOnFeedback</c>), an alias (<c>power</c>) or the feedback's
+    /// key, the name <c>devfb</c> shows. Case is ignored.
     /// </summary>
     /// <returns>The member, or null with <paramref name="error"/> saying why.</returns>
     public static MockFeedbackMember Resolve(object device, string name, out string error)
@@ -151,6 +223,10 @@ public static class MockFeedbackMembers
                 || m.QualifiedName.Equals(target, StringComparison.OrdinalIgnoreCase)
                 || m.QualifiedName.Equals(target + "Feedback", StringComparison.OrdinalIgnoreCase))
             .ToList();
+
+        // The key devfb shows, such as a mock display's PowerOnFeedback for PowerIsOnFeedback.
+        if (matches.Count == 0)
+            matches = members.Where(m => !string.IsNullOrEmpty(m.Feedback.Key) && m.Feedback.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
 
         if (matches.Count == 1)
             return matches[0];
@@ -258,12 +334,26 @@ public static class MockFeedbackMembers
         return cleared;
     }
 
-    private static Feedback ReadFeedback(PropertyInfo property, object device)
+    private static void AddClassMember(List<MockFeedbackMember> members, string name, Feedback feedback, Type deviceType)
+    {
+        if (feedback == null || !TryGetKind(feedback, out var kind))
+            return;
+
+        // Already found through an interface, or under another class member's name.
+        if (members.Any(m => ReferenceEquals(m.Feedback, feedback)))
+            return;
+
+        members.Add(new MockFeedbackMember(name, MockMemberSource.Class, deviceType.Name, null, feedback, kind));
+    }
+
+    private static bool IsFeedbackProperty(PropertyInfo property) =>
+        typeof(Feedback).IsAssignableFrom(property.PropertyType) && property.CanRead && property.GetIndexParameters().Length == 0;
+
+    private static Feedback ReadFeedback(Func<object> read)
     {
         try
         {
-            // Through the interface's property, so explicit implementations are found too.
-            return property.GetValue(device) as Feedback;
+            return read() as Feedback;
         }
         catch (Exception)
         {

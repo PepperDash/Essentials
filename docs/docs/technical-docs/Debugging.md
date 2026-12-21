@@ -355,12 +355,21 @@ Mock mode off for 2 devices.
 
 Sets a feedback value on a device in mock mode. Bridges, Mobile Control and the debug app all see the value, and it wins over the device's own until mock mode ends for the device. Then, by `mockoff`, `mockclearall` or the lease expiring, every value set this way returns to the device's live value.
 
-The member is a feedback the device exposes through an interface, such as `IHasPowerControlWithFeedback.PowerIsOnFeedback`. Name it in any of these ways (case doesn't matter):
+The member is a feedback the device exposes. `mockset` looks for it in three places, so it works with plugin devices as well as Essentials' own:
 
-- **Property name:** `PowerIsOnFeedback`
+1. **Interfaces the device implements,** such as `IHasPowerControlWithFeedback.PowerIsOnFeedback`, including interfaces a plugin defines.
+2. **Public properties and fields on the device's class** that no interface declares, such as a projector plugin's `LampHoursFeedback`.
+3. **Keyed entries in the device's `Feedbacks` collection** that no property exposes, such as per-output feedbacks a plugin keeps in a dictionary. These go by their key.
+
+A feedback found in more than one place is listed once, under the first. Name a member in any of these ways (case doesn't matter):
+
+- **Its name:** `PowerIsOnFeedback`
 - **Without "Feedback":** `PowerIsOn`
-- **With its interface:** `IHasPowerControlWithFeedback.PowerIsOnFeedback`, needed only when two interfaces give the device different feedbacks under one name
+- **The name `devfb` shows:** `PowerOnFeedback`
+- **With what declares it:** `IHasPowerControlWithFeedback.PowerIsOnFeedback`, needed only when two members share a name
 - **Short name:** `power`, `volume`, `mute`, `warming` or `cooling`
+
+A feedback only a private field holds, or one kept in a dictionary but never added to `Feedbacks`, can't be reached.
 
 Values:
 
@@ -370,7 +379,7 @@ Values:
 | int | a whole number; volume runs 0 to 65535 |
 | string | any text |
 
-With only a device key, `mockset` lists the device's members, their kinds and current values. Members come from the device's interfaces, not from `devfb`, so the names can differ: `devfb` shows a mock display's power as `PowerOnFeedback`.
+With only a device key, `mockset` lists the device's members, their kinds, current values and what declares each one.
 
 ```sh
 CP4N>mockset:1 display-1 power true

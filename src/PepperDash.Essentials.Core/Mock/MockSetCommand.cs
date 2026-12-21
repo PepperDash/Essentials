@@ -103,7 +103,7 @@ public class MockSetCommand
         var answer = new StringBuilder();
         answer.AppendLine($"{found.Key} members (mockset {found.Key} <member> <value>):");
         foreach (var m in members)
-            answer.AppendLine($"  {m.Name.PadRight(nameWidth)}  {m.Kind.ToString().ToLowerInvariant().PadRight(kindWidth)}  {m.DescribeValue(),-18}  {m.Interface.Name}".TrimEnd());
+            answer.AppendLine($"  {m.Name.PadRight(nameWidth)}  {m.Kind.ToString().ToLowerInvariant().PadRight(kindWidth)}  {m.DescribeValue(),-18}  {m.Origin}".TrimEnd());
 
         var aliases = MockFeedbackMembers.Aliases.Where(a => members.Any(m => m.Name == a.Value)).Select(a => $"{a.Key} = {a.Value}").ToList();
         if (aliases.Count > 0)
@@ -127,8 +127,8 @@ public class MockSetCommand
     private static string Usage() => string.Join(Environment.NewLine,
         "Usage: mockset <deviceKey> [member] [value]",
         "  Sets a value on a device in mock mode, such as: mockset display-1 power true",
-        "  The member is an interface feedback, by name (PowerIsOnFeedback), without",
-        "  \"Feedback\" (PowerIsOn), or a short name: " + string.Join(", ", MockFeedbackMembers.Aliases.Keys) + ".",
+        "  The member is a feedback by name (PowerIsOnFeedback), without \"Feedback\"",
+        "  (PowerIsOn), by its devfb name, or a short name: " + string.Join(", ", MockFeedbackMembers.Aliases.Keys) + ".",
         "  mockset <deviceKey> lists the device's members and their values.",
         "  Values stay until mock mode turns off for the device.");
 }
