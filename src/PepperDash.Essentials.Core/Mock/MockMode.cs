@@ -57,6 +57,7 @@ public static class MockMode
             manager.LeaseExtended += OnLeaseExtended;
             manager.LeaseEnded += OnLeaseEnded;
             manager.FileError += OnFileError;
+            manager.HandlerError += OnHandlerError;
 
             var result = manager.Load();
             foreach (var dropped in result.Dropped)
@@ -97,6 +98,14 @@ public static class MockMode
             MockLog.Warning(e.DeviceKey, text, MockSource.Lease);
         else
             MockLog.Write(e.DeviceKey, text, MockSource.Lease);
+    }
+
+    private static void OnHandlerError(object sender, MockLeaseHandlerErrorEventArgs e)
+    {
+        // Logged as an error, not a [MOCK] line: it is a bug in the handling code, not mock activity.
+        Debug.LogMessage(LogEventLevel.Error, e.Exception,
+            "[MOCK] Error handling {eventName:l} for {deviceKey:l}: {error:l}. Other handlers still ran.",
+            e.EventName, e.DeviceKey ?? "(no device)", e.Exception?.Message ?? "(no message)");
     }
 
     private static void OnFileError(object sender, MockLeaseFileErrorEventArgs e)

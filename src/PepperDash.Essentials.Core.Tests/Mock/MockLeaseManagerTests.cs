@@ -202,6 +202,72 @@ public sealed class MockLeaseManagerTests : IDisposable
     }
 
     [Fact]
+    public void CheckExpiry_AThrowingHandler_DoesNotEscape_AndTheOthersStillRun()
+    {
+        using var manager = CreateManager();
+        manager.Enable("display-1", TimeSpan.FromHours(1), "console");
+        var errors = new List<MockLeaseHandlerErrorEventArgs>();
+        var laterHandlerRan = false;
+        manager.LeaseEnded += (_, _) => throw new InvalidOperationException("cleanup failed");
+        manager.LeaseEnded += (_, _) => laterHandlerRan = true;
+        manager.HandlerError += (_, e) => errors.Add(e);
+
+        _now = _now.AddHours(1);
+        var act = () => manager.CheckExpiry();
+
+        act.Should().NotThrow();
+        laterHandlerRan.Should().BeTrue();
+        manager.IsMocked("display-1").Should().BeFalse("the lease still ends when a handler fails");
+        File.ReadAllText(FilePath).Should().NotContain("display-1");
+        errors.Should().ContainSingle();
+        errors[0].EventName.Should().Be(nameof(MockLeaseManager.LeaseEnded));
+        errors[0].DeviceKey.Should().Be("display-1");
+        errors[0].Exception.Should().BeOfType<InvalidOperationException>();
+    }
+
+    [Fact]
+    public void Load_AThrowingStartedHandler_DoesNotStopStartup()
+    {
+        using (var first = CreateManager())
+        {
+            first.Enable("display-1", null, "console");
+            first.Enable("display-2", null, "console");
+        }
+
+        using var second = CreateManager();
+        var started = new List<string>();
+        second.LeaseStarted += (_, e) =>
+        {
+            if (e.DeviceKey == "display-1")
+                throw new InvalidOperationException("boom");
+            started.Add(e.DeviceKey);
+        };
+        var errors = 0;
+        second.HandlerError += (_, _) => errors++;
+
+        var act = () => second.Load();
+
+        act.Should().NotThrow();
+        started.Should().Equal("display-2");
+        errors.Should().Be(1);
+        second.IsMocked("display-1").Should().BeTrue();
+    }
+
+    [Fact]
+    public void AThrowingErrorReporter_IsSwallowed_Too()
+    {
+        using var manager = CreateManager();
+        manager.Enable("display-1", null, "console");
+        manager.LeaseEnded += (_, _) => throw new InvalidOperationException("cleanup failed");
+        manager.HandlerError += (_, _) => throw new InvalidOperationException("logging failed");
+
+        var act = () => manager.Disable("display-1");
+
+        act.Should().NotThrow();
+        manager.IsMocked("display-1").Should().BeFalse();
+    }
+
+    [Fact]
     public void Snapshot_ReturnsCopies_ThatCannotChangeTheManager()
     {
         using var manager = CreateManager();

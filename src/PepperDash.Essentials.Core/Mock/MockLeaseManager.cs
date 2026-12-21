@@ -52,6 +52,27 @@ public class MockLeaseFileErrorEventArgs : EventArgs
     public Exception Exception { get; }
 }
 
+/// <summary>Raised when code handling a lease event throws, or the expiry check fails.</summary>
+public class MockLeaseHandlerErrorEventArgs : EventArgs
+{
+    /// <summary>Creates the event args.</summary>
+    public MockLeaseHandlerErrorEventArgs(string eventName, string deviceKey, Exception exception)
+    {
+        EventName = eventName;
+        DeviceKey = deviceKey;
+        Exception = exception;
+    }
+
+    /// <summary>The event being handled, such as <c>LeaseEnded</c>, or <c>CheckExpiry</c>.</summary>
+    public string EventName { get; }
+
+    /// <summary>The device the event was for, if any.</summary>
+    public string DeviceKey { get; }
+
+    /// <summary>What was thrown.</summary>
+    public Exception Exception { get; }
+}
+
 /// <summary>
 /// Holds which devices are in mock mode and until when, saves that to the lease file, and ends
 /// leases when they expire.
@@ -110,6 +131,13 @@ public sealed class MockLeaseManager : IDisposable
     /// <summary>The lease file couldn't be read or saved.</summary>
     public event EventHandler<MockLeaseFileErrorEventArgs> FileError;
 
+    /// <summary>
+    /// Code handling a lease event threw, or the expiry check failed. The exception is caught so it
+    /// can't stop the program: lease events can be raised on a timer thread, where an uncaught
+    /// exception ends the process. Every other handler still runs, and the lease change still stands.
+    /// </summary>
+    public event EventHandler<MockLeaseHandlerErrorEventArgs> HandlerError;
+
     /// <summary>True while any device has a lease. One cheap check for the hot path.</summary>
     public bool IsAnyActive { get; private set; }
 
@@ -147,7 +175,7 @@ public sealed class MockLeaseManager : IDisposable
             Save();
 
         foreach (var pair in Snapshot())
-            LeaseStarted?.Invoke(this, new MockLeaseEventArgs(pair.Key, pair.Value, restored: true));
+            Raise(LeaseStarted, nameof(LeaseStarted), new MockLeaseEventArgs(pair.Key, pair.Value, restored: true));
 
         return result;
     }
@@ -185,7 +213,7 @@ public sealed class MockLeaseManager : IDisposable
 
         Save();
         Reschedule();
-        LeaseStarted?.Invoke(this, new MockLeaseEventArgs(deviceKey, lease.Clone()));
+        Raise(LeaseStarted, nameof(LeaseStarted), new MockLeaseEventArgs(deviceKey, lease.Clone()));
         return lease.Clone();
     }
 
@@ -209,7 +237,7 @@ public sealed class MockLeaseManager : IDisposable
 
         Save();
         Reschedule();
-        LeaseExtended?.Invoke(this, new MockLeaseEventArgs(deviceKey, copy));
+        Raise(LeaseExtended, nameof(LeaseExtended), new MockLeaseEventArgs(deviceKey, copy));
         return copy;
     }
 
@@ -327,7 +355,7 @@ public sealed class MockLeaseManager : IDisposable
         Save();
         Reschedule();
         foreach (var args in ended)
-            LeaseEnded?.Invoke(this, args);
+            Raise(LeaseEnded, nameof(LeaseEnded), args);
         return ended.Count;
     }
 
@@ -371,6 +399,11 @@ public sealed class MockLeaseManager : IDisposable
         {
             CheckExpiry();
         }
+        catch (Exception e)
+        {
+            // This runs on a timer thread: an exception escaping it would end the program.
+            ReportHandlerError(nameof(CheckExpiry), null, e);
+        }
         finally
         {
             Reschedule();
@@ -400,10 +433,59 @@ public sealed class MockLeaseManager : IDisposable
         }
     }
 
+    /// <summary>
+    /// Calls each handler on its own, so one that throws can't stop the others or escape to the caller.
+    /// </summary>
+    private void Raise(EventHandler<MockLeaseEventArgs> handlers, string eventName, MockLeaseEventArgs args)
+    {
+        if (handlers == null)
+            return;
+
+        foreach (EventHandler<MockLeaseEventArgs> handler in handlers.GetInvocationList())
+        {
+            try
+            {
+                handler(this, args);
+            }
+            catch (Exception e)
+            {
+                ReportHandlerError(eventName, args.DeviceKey, e);
+            }
+        }
+    }
+
+    private void ReportHandlerError(string eventName, string deviceKey, Exception e)
+    {
+        try
+        {
+            HandlerError?.Invoke(this, new MockLeaseHandlerErrorEventArgs(eventName, deviceKey, e));
+        }
+        catch
+        {
+            // The error report itself failed. Nothing else can be done without risking the program.
+        }
+    }
+
     private void UpdateActive() => IsAnyActive = _leases.Count > 0;
 
-    private void OnFileError(string message, Exception e = null) =>
-        FileError?.Invoke(this, new MockLeaseFileErrorEventArgs(message, e));
+    private void OnFileError(string message, Exception e = null)
+    {
+        var handlers = FileError;
+        if (handlers == null)
+            return;
+
+        foreach (EventHandler<MockLeaseFileErrorEventArgs> handler in handlers.GetInvocationList())
+        {
+            try
+            {
+                handler(this, new MockLeaseFileErrorEventArgs(message, e));
+            }
+            catch (Exception handlerException)
+            {
+                ReportHandlerError(nameof(FileError), null, handlerException);
+            }
+        }
+    }
 
     private static void RequireKey(string deviceKey)
     {
