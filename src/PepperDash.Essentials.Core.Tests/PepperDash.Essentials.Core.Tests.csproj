@@ -58,6 +58,17 @@
     <Compile Include="..\PepperDash.Essentials.Core\Web\ProgramHtmlPaths.cs" Link="Web\ProgramHtmlPaths.cs" />
   </ItemGroup>
 
+  <!--
+    Mock mode's lease rules and lease manager have no Crestron references, so they are compiled in
+    and tested here. MockLog and MockMode, which write to the Essentials log, need a processor.
+  -->
+  <ItemGroup>
+    <Compile Include="..\PepperDash.Essentials.Core\Mock\MockLease.cs" Link="Mock\MockLease.cs" />
+    <Compile Include="..\PepperDash.Essentials.Core\Mock\MockLeaseOptions.cs" Link="Mock\MockLeaseOptions.cs" />
+    <Compile Include="..\PepperDash.Essentials.Core\Mock\MockLeaseRules.cs" Link="Mock\MockLeaseRules.cs" />
+    <Compile Include="..\PepperDash.Essentials.Core\Mock\MockLeaseManager.cs" Link="Mock\MockLeaseManager.cs" />
+  </ItemGroup>
+
   <!-- Stamps this test assembly the way the Essentials NuGet packages stamp a plugin, so PluginAssemblyInspectorTests can read it back -->
   <ItemGroup>
     <AssemblyMetadata Include="PepperDash.Essentials.BuiltAgainst:PepperDashEssentials" Value="3.0.0-rc.42" />
