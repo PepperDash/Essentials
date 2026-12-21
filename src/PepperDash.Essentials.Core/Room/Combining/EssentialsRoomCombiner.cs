@@ -251,7 +251,8 @@ public class EssentialsRoomCombiner : EssentialsDevice, IEssentialsRoomCombinerW
 
     /// <summary>
     /// Determines the current room combination scenario based on the state of the partition sensors.
-    /// Waits until the tie lines are loaded, then for a change already in progress to finish.
+    /// Waits until the tie lines are loaded, then for a change already in progress to finish. If the
+    /// tie lines were reset in the meantime, waits for them again.
     /// Internal for tests.
     /// </summary>
     /// <remarks>
@@ -280,16 +281,24 @@ public class EssentialsRoomCombiner : EssentialsDevice, IEssentialsRoomCombinerW
                 this.LogDebug("Waiting for the tie lines to load before changing the room combination scenario");
             }
 
-            await WhenTieLinesLoaded();
+            while (true)
+            {
+                await WhenTieLinesLoaded();
 
-            await _scenarioChange.WaitAsync();
-            try
-            {
-                await DetermineAndChangeScenario();
-            }
-            finally
-            {
-                _scenarioChange.Release();
+                await _scenarioChange.WaitAsync();
+                try
+                {
+                    // A reload or teardown can reset the tie lines while this change was queued
+                    // behind another one. If so, let go of the semaphore and wait for them again.
+                    if (!DeviceManager.AreTieLinesLoaded) continue;
+
+                    await DetermineAndChangeScenario();
+                    return;
+                }
+                finally
+                {
+                    _scenarioChange.Release();
+                }
             }
         }
         catch (Exception ex)
