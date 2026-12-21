@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -22,7 +23,10 @@ public enum MockMemberSource
 {
     /// <summary>A property of an interface the device implements, such as <c>IHasPowerControlWithFeedback.PowerIsOnFeedback</c>.</summary>
     Interface,
-    /// <summary>A public property or field on the device's class that no interface declares.</summary>
+    /// <summary>
+    /// A public property or field on the device's class that no interface declares, or an entry of a
+    /// public dictionary of feedbacks on it (named like <c>PresetNamesFeedbacks[2]</c>).
+    /// </summary>
     Class,
     /// <summary>A keyed entry in the device's <c>Feedbacks</c> collection that no property exposes.</summary>
     FeedbacksCollection,
@@ -92,11 +96,12 @@ public sealed class MockFeedbackMember
 /// Finds a device's feedbacks, sets their test values and clears them.
 /// </summary>
 /// <remarks>
-/// <para>Feedbacks are looked for in three places, in this order: properties of every interface the
+/// <para>Feedbacks are looked for in four places, in this order: properties of every interface the
 /// device implements (including ones a plugin defines), public properties and fields on the device's
-/// class, and keyed entries in its <c>Feedbacks</c> collection. Many plugins declare feedbacks on the
-/// class with no interface, and keep per-channel feedbacks in dictionaries that only the
-/// <c>Feedbacks</c> collection reaches. A feedback found in more than one place is listed once, under
+/// class, keyed entries in its <c>Feedbacks</c> collection, and entries of public dictionaries of
+/// feedbacks on its class. Many plugins declare feedbacks on the class with no interface, and keep
+/// per-channel feedbacks in dictionaries; most add those to <c>Feedbacks</c> with a key, and the last
+/// place reaches the ones that don't. A feedback found in more than one place is listed once, under
 /// the first.</para>
 /// <para>A test value is the feedback's own <c>SetTestValue</c> state: every consumer (bridges, Mobile
 /// Control, the debug app) sees it, and it wins over the device's live value until cleared.</para>
@@ -115,7 +120,8 @@ public static class MockFeedbackMembers
 
     /// <summary>
     /// Every feedback the device exposes, sorted by name: interface properties first, then public
-    /// properties and fields on its class, then keyed <c>Feedbacks</c> entries. Each feedback object is
+    /// properties and fields on its class, then keyed <c>Feedbacks</c> entries, then entries of public
+    /// dictionaries of feedbacks on its class (<c>PresetNamesFeedbacks[2]</c>). Each feedback object is
     /// listed once, except that two interfaces giving one feedback different names list it under both.
     /// </summary>
     public static IReadOnlyList<MockFeedbackMember> Find(object device)
@@ -182,6 +188,14 @@ public static class MockFeedbackMembers
                 }
             }
         }
+
+        // Last, so an entry the plugin also put in Feedbacks keeps the key devfb shows. A VISCA camera's
+        // PresetNamesFeedbacks never reaches Feedbacks: this is the only way to its entries.
+        foreach (var property in type.GetProperties(publicInstance).Where(p => p.CanRead && p.GetIndexParameters().Length == 0 && IsFeedbackDictionary(p.PropertyType)).OrderBy(p => p.Name, StringComparer.Ordinal))
+            AddDictionaryMembers(members, property.Name, ReadValue(() => property.GetValue(device)), type);
+
+        foreach (var field in type.GetFields(publicInstance).Where(f => IsFeedbackDictionary(f.FieldType)).OrderBy(f => f.Name, StringComparer.Ordinal))
+            AddDictionaryMembers(members, field.Name, ReadValue(() => field.GetValue(device)), type);
 
         return members
             .OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
@@ -349,16 +363,59 @@ public static class MockFeedbackMembers
     private static bool IsFeedbackProperty(PropertyInfo property) =>
         typeof(Feedback).IsAssignableFrom(property.PropertyType) && property.CanRead && property.GetIndexParameters().Length == 0;
 
-    private static Feedback ReadFeedback(Func<object> read)
+    private static Feedback ReadFeedback(Func<object> read) => ReadValue(read) as Feedback;
+
+    private static object ReadValue(Func<object> read)
     {
         try
         {
-            return read() as Feedback;
+            return read();
         }
         catch (Exception)
         {
             // A getter that throws isn't mockable; skip it rather than fail the whole device.
             return null;
+        }
+    }
+
+    // A dictionary (or read-only dictionary) whose values are feedbacks, such as Dictionary<uint, StringFeedback>.
+    private static bool IsFeedbackDictionary(Type type)
+    {
+        var interfaces = type.IsInterface ? type.GetInterfaces().Append(type) : type.GetInterfaces();
+        return interfaces.Any(i =>
+            i.IsGenericType
+            && i.GetGenericTypeDefinition() == typeof(IEnumerable<>)
+            && i.GetGenericArguments()[0] is var item
+            && item.IsGenericType
+            && item.GetGenericTypeDefinition() == typeof(KeyValuePair<,>)
+            && typeof(Feedback).IsAssignableFrom(item.GetGenericArguments()[1]));
+    }
+
+    private static void AddDictionaryMembers(List<MockFeedbackMember> members, string name, object dictionary, Type deviceType)
+    {
+        if (!(dictionary is IEnumerable entries))
+            return;
+
+        List<object> snapshot;
+        try
+        {
+            // A copy, so the plugin adding an entry meanwhile can't break the enumeration.
+            snapshot = entries.Cast<object>().ToList();
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        foreach (var entry in snapshot)
+        {
+            var entryType = entry.GetType();
+            var key = entryType.GetProperty("Key")?.GetValue(entry);
+            var feedback = entryType.GetProperty("Value")?.GetValue(entry) as Feedback;
+            if (key == null)
+                continue;
+
+            AddClassMember(members, $"{name}[{Convert.ToString(key, CultureInfo.InvariantCulture)}]", feedback, deviceType);
         }
     }
 

@@ -355,11 +355,12 @@ Mock mode off for 2 devices.
 
 Sets a feedback value on a device in mock mode. Bridges, Mobile Control and the debug app all see the value, and it wins over the device's own until mock mode ends for the device. Then, by `mockoff`, `mockclearall` or the lease expiring, every value set this way returns to the device's live value.
 
-The member is a feedback the device exposes. `mockset` looks for it in three places, so it works with plugin devices as well as Essentials' own:
+The member is a feedback the device exposes. `mockset` looks for it in four places, so it works with plugin devices as well as Essentials' own:
 
 1. **Interfaces the device implements,** such as `IHasPowerControlWithFeedback.PowerIsOnFeedback`, including interfaces a plugin defines.
 2. **Public properties and fields on the device's class** that no interface declares, such as a projector plugin's `LampHoursFeedback`.
 3. **Keyed entries in the device's `Feedbacks` collection** that no property exposes, such as per-output feedbacks a plugin keeps in a dictionary. These go by their key.
+4. **Entries of public dictionaries of feedbacks on the device's class** that never reach `Feedbacks`, such as a VISCA camera's preset names. These go by the dictionary's name and the entry's key: `PresetNamesFeedbacks[2]`.
 
 A feedback found in more than one place is listed once, under the first. Name a member in any of these ways (case doesn't matter):
 
@@ -369,7 +370,7 @@ A feedback found in more than one place is listed once, under the first. Name a 
 - **With what declares it:** `IHasPowerControlWithFeedback.PowerIsOnFeedback`, needed only when two members share a name
 - **Short name:** `power`, `volume`, `mute`, `warming` or `cooling`
 
-A feedback only a private field holds, or one kept in a dictionary but never added to `Feedbacks`, can't be reached.
+A feedback only a private member holds can't be reached, and nor can one a plugin creates later (a Cisco codec's camera feedbacks appear only once it learns its cameras) until it exists.
 
 Values:
 

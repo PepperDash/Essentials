@@ -347,6 +347,58 @@ public sealed class MockSetCommandTests : IDisposable
             .And.Contain("Feedbacks");
     }
 
+    // ---- public dictionaries of feedbacks that never reach Feedbacks (found on the VISCA camera plugin) ----
+
+    [Fact]
+    public void Find_ListsPublicDictionaryEntries_ThatNoOtherPlaceReaches()
+    {
+        var camera = new PresetCamera("visca-1");
+
+        var members = MockFeedbackMembers.Find(camera).ToDictionary(m => m.Name);
+
+        members.Keys.Should().Contain(new[] { "PresetNamesFeedbacks[1]", "PresetNamesFeedbacks[2]", "TallyFeedbacks[front]", "ReadOnlyLevels[3]" });
+        members["PresetNamesFeedbacks[2]"].Feedback.Should().BeSameAs(camera.PresetNamesFeedbacks[2]);
+        members["PresetNamesFeedbacks[2]"].Source.Should().Be(MockMemberSource.Class);
+        members["PresetNamesFeedbacks[2]"].Origin.Should().Be(nameof(PresetCamera));
+        members["TallyFeedbacks[front]"].Kind.Should().Be(MockValueKind.Bool, "public fields holding dictionaries count too");
+        members["ReadOnlyLevels[3]"].Kind.Should().Be(MockValueKind.Int);
+    }
+
+    [Fact]
+    public void Find_DictionaryEntriesAlreadyInFeedbacks_KeepTheirKeyName()
+    {
+        // PluginStyleProjector adds its OutputSync entries to Feedbacks, as the Tesira router does.
+        var device = new PluginStyleProjector("projector-5");
+
+        var names = MockFeedbackMembers.Find(device).Select(m => m.Name).ToList();
+
+        names.Should().Contain("output-1-sync").And.NotContain(n => n.StartsWith("OutputSync["));
+    }
+
+    [Fact]
+    public void Find_SkipsADictionaryThatIsNull()
+    {
+        var camera = new PresetCamera("visca-2") { PresetNamesFeedbacks = null! };
+
+        MockFeedbackMembers.Find(camera).Select(m => m.Name).Should().NotContain(n => n.StartsWith("PresetNamesFeedbacks"));
+    }
+
+    [Fact]
+    public void MockSet_SetsAndClearsADictionaryEntry()
+    {
+        var camera = Add(new PresetCamera("visca-" + Guid.NewGuid().ToString("N")[..8]));
+        _leases.Enable(camera.Key, null, MockSource.Console);
+
+        _command.MockSet($"{camera.Key} PresetNamesFeedbacks[2] Lectern wide").Should().EndWith("PresetNamesFeedbacks[2] = \"Lectern wide\" (mocked)");
+        camera.PresetNamesFeedbacks[2].StringValue.Should().Be("Lectern wide");
+        camera.PresetNamesFeedbacks[1].StringValue.Should().Be("Preset 1");
+
+        _leases.Disable(camera.Key);
+
+        camera.PresetNamesFeedbacks[2].InTestMode.Should().BeFalse();
+        camera.PresetNamesFeedbacks[2].StringValue.Should().Be("Preset 2");
+    }
+
     // ---- registration ----
 
     [Fact]
@@ -480,6 +532,26 @@ public sealed class MockSetCommandTests : IDisposable
         public void PowerOn() { }
         public void PowerOff() { }
         public void PowerToggle() { }
+    }
+
+    /// <summary>Shaped like the VISCA camera plugin: per-preset feedbacks in a public dictionary that never reaches Feedbacks.</summary>
+    private sealed class PresetCamera : IKeyed
+    {
+        public PresetCamera(string key)
+        {
+            Key = key;
+            foreach (var id in new uint[] { 1, 2 })
+            {
+                var name = $"Preset {id}";
+                PresetNamesFeedbacks[id] = new StringFeedback("preset" + id, () => name);
+                PresetNamesFeedbacks[id].FireUpdate();
+            }
+        }
+
+        public string Key { get; }
+        public Dictionary<uint, StringFeedback> PresetNamesFeedbacks { get; set; } = new();
+        public Dictionary<string, BoolFeedback> TallyFeedbacks = new() { ["front"] = new BoolFeedback(() => false) };
+        public IReadOnlyDictionary<int, IntFeedback> ReadOnlyLevels { get; } = new Dictionary<int, IntFeedback> { [3] = new IntFeedback(() => 0) };
     }
 
     private sealed class RecordingConsole : ICrestronConsole
