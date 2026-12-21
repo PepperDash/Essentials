@@ -1,0 +1,376 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using FluentAssertions;
+using PepperDash.Core;
+using PepperDash.Core.Abstractions;
+using PepperDash.Essentials.Core;
+using PepperDash.Essentials.Core.Mock;
+using Xunit;
+
+namespace PepperDash.Essentials.Tests.Mock;
+
+/// <summary>
+/// #1620: setting a mocked device's feedback values by interface member, and clearing them when mock
+/// mode ends. Uses real feedbacks, a real lease manager and devices in <see cref="DeviceManager"/>.
+/// </summary>
+public sealed class MockSetCommandTests : IDisposable
+{
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "pd-mockset-" + Guid.NewGuid().ToString("N"));
+    private readonly MockLeaseManager _leases;
+    private readonly MockSetCommand _command;
+    private readonly TestDisplay _display;
+    private readonly List<IKeyed> _added = new();
+
+    public MockSetCommandTests()
+    {
+        _leases = new MockLeaseManager(Path.Combine(_folder, MockLeaseManager.FileName));
+        _leases.LeaseEnded += MockMode.ClearMockedValues;
+        _command = new MockSetCommand(_leases, DeviceManager.GetDeviceForKey);
+
+        _display = Add(new TestDisplay("display-" + Guid.NewGuid().ToString("N")[..8]));
+    }
+
+    private T Add<T>(T device) where T : IKeyed
+    {
+        DeviceManager.Initialize(null!);
+        DeviceManager.AddDevice(device);
+        _added.Add(device);
+        return device;
+    }
+
+    public void Dispose()
+    {
+        foreach (var device in _added)
+            DeviceManager.RemoveDevice(device);
+        _leases.Dispose();
+        if (Directory.Exists(_folder))
+            Directory.Delete(_folder, recursive: true);
+    }
+
+    // ---- finding members ----
+
+    [Fact]
+    public void Find_ListsEveryInterfaceFeedback_OnceEach()
+    {
+        var names = MockFeedbackMembers.Find(_display).Select(m => m.Name);
+
+        // MuteFeedback is declared by IBasicVolumeWithFeedback and IHasMuteControlWithFeedback: listed once.
+        names.Should().Equal("IsCoolingDownFeedback", "IsWarmingUpFeedback", "MuteFeedback", "PowerIsOnFeedback", "VolumeLevelFeedback");
+    }
+
+    [Theory]
+    [InlineData("power")]
+    [InlineData("POWER")]
+    [InlineData("PowerIsOnFeedback")]
+    [InlineData("poweronfeedback_no", false)]
+    [InlineData("PowerIsOn")]
+    [InlineData("IHasPowerControlWithFeedback.PowerIsOnFeedback")]
+    [InlineData("ihaspowercontrolwithfeedback.powerison")]
+    public void Resolve_AcceptsNameAliasShortAndQualifiedForms(string name, bool resolves = true)
+    {
+        var member = MockFeedbackMembers.Resolve(_display, name, out var error);
+
+        if (resolves)
+        {
+            member!.Name.Should().Be("PowerIsOnFeedback");
+            member.Interface.Should().Be(typeof(IHasPowerControlWithFeedback));
+            member.Feedback.Should().BeSameAs(_display.PowerIsOnFeedback);
+        }
+        else
+        {
+            member.Should().BeNull();
+            error.Should().Contain("has no member").And.Contain("PowerIsOnFeedback");
+        }
+    }
+
+    [Fact]
+    public void Find_ReachesExplicitInterfaceImplementations()
+    {
+        var device = new ExplicitPowerDevice("explicit-1");
+
+        MockFeedbackMembers.Resolve(device, "power", out _)!.Feedback.Should().BeSameAs(device.Power);
+    }
+
+    [Fact]
+    public void Resolve_TwoDifferentFeedbacksWithOneName_AsksForTheFullName()
+    {
+        var device = new TwoMutesDevice("two-mutes-1");
+
+        MockFeedbackMembers.Resolve(device, "mute", out var error).Should().BeNull();
+        error.Should().Contain("IBasicVolumeWithFeedback.MuteFeedback").And.Contain("IHasMuteControlWithFeedback.MuteFeedback");
+
+        MockFeedbackMembers.Resolve(device, "IHasMuteControlWithFeedback.MuteFeedback", out _)!
+            .Feedback.Should().BeSameAs(device.PrivacyMute);
+    }
+
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("ON", true)]
+    [InlineData("yes", true)]
+    [InlineData("1", true)]
+    [InlineData("false", false)]
+    [InlineData("off", false)]
+    [InlineData("no", false)]
+    [InlineData("0", false)]
+    public void TryParseValue_Bool(string text, bool expected)
+    {
+        MockFeedbackMembers.TryParseValue(MockValueKind.Bool, text, out var value).Should().BeTrue();
+        value.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(MockValueKind.Bool, "maybe")]
+    [InlineData(MockValueKind.Bool, "2")]
+    [InlineData(MockValueKind.Int, "loud")]
+    [InlineData(MockValueKind.Int, "50%")]
+    [InlineData(MockValueKind.Int, "1.5")]
+    public void TryParseValue_RejectsValuesOfTheWrongKind(MockValueKind kind, string text)
+    {
+        MockFeedbackMembers.TryParseValue(kind, text, out _).Should().BeFalse();
+    }
+
+    // ---- mockset ----
+
+    [Fact]
+    public void MockSet_SetsTheTestValue_ThatConsumersSee()
+    {
+        _leases.Enable(_display.Key, null, MockSource.Console);
+        var seen = new List<bool>();
+        _display.PowerIsOnFeedback.OutputChange += (_, e) => seen.Add(e.BoolValue);
+
+        var answer = _command.MockSet($"{_display.Key} power true");
+
+        answer.Should().Be($"{_display.Key}: PowerIsOnFeedback = true (mocked)");
+        _display.PowerIsOnFeedback.InTestMode.Should().BeTrue();
+        _display.PowerIsOnFeedback.BoolValue.Should().BeTrue();
+        seen.Should().Equal(true);
+    }
+
+    [Fact]
+    public void MockSet_TestValueWinsOverTheDevicesLiveValue()
+    {
+        _leases.Enable(_display.Key, null, MockSource.Console);
+        _command.MockSet($"{_display.Key} power on");
+
+        // The real device reports power off and fires an update.
+        _display.PowerIsOn = false;
+        _display.PowerIsOnFeedback.FireUpdate();
+
+        _display.PowerIsOnFeedback.BoolValue.Should().BeTrue();
+    }
+
+    [Fact]
+    public void MockSet_IntMember()
+    {
+        _leases.Enable(_display.Key, null, MockSource.Console);
+
+        _command.MockSet($"{_display.Key} volume 32767").Should().EndWith("VolumeLevelFeedback = 32767 (mocked)");
+        _display.VolumeLevelFeedback.IntValue.Should().Be(32767);
+    }
+
+    [Fact]
+    public void MockSet_RefusesADeviceNotInMockMode()
+    {
+        _command.MockSet($"{_display.Key} power true").Should().Contain("isn't in mock mode").And.Contain("mockon");
+
+        _display.PowerIsOnFeedback.InTestMode.Should().BeFalse();
+    }
+
+    [Fact]
+    public void MockSet_RefusesAnUnknownDevice()
+    {
+        _command.MockSet("no-such-device power true").Should().Contain("No device with key 'no-such-device'");
+    }
+
+    [Theory]
+    [InlineData("power maybe", "isn't a value for PowerIsOnFeedback")]
+    [InlineData("volume loud", "isn't a value for VolumeLevelFeedback")]
+    [InlineData("power", "needs a value")]
+    [InlineData("brightness 5", "has no member 'brightness'")]
+    public void MockSet_ExplainsBadInput(string rest, string expected)
+    {
+        _leases.Enable(_display.Key, null, MockSource.Console);
+
+        _command.MockSet($"{_display.Key} {rest}").Should().Contain(expected);
+        _display.PowerIsOnFeedback.InTestMode.Should().BeFalse();
+    }
+
+    [Fact]
+    public void MockSet_WithOnlyADevice_ListsItsMembersAndValues()
+    {
+        _leases.Enable(_display.Key, null, MockSource.Console);
+        _command.MockSet($"{_display.Key} mute true");
+
+        var answer = _command.MockSet(_display.Key);
+
+        answer.Should().Contain("PowerIsOnFeedback").And.Contain("IHasPowerControlWithFeedback")
+            .And.Contain("true (mocked)")
+            .And.Contain("power = PowerIsOnFeedback");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("?")]
+    public void MockSet_Usage(string args)
+    {
+        _command.MockSet(args).Should().StartWith("Usage: mockset <deviceKey> [member] [value]");
+    }
+
+    // ---- clearing when mock mode ends ----
+
+    [Fact]
+    public void MockOff_ClearsEveryTestValue_BackToLive()
+    {
+        _leases.Enable(_display.Key, null, MockSource.Console);
+        _command.MockSet($"{_display.Key} power true");
+        _command.MockSet($"{_display.Key} volume 100");
+
+        _leases.Disable(_display.Key);
+
+        _display.PowerIsOnFeedback.InTestMode.Should().BeFalse();
+        _display.PowerIsOnFeedback.BoolValue.Should().BeFalse("the live value is off");
+        _display.VolumeLevelFeedback.InTestMode.Should().BeFalse();
+        _display.VolumeLevelFeedback.IntValue.Should().Be(_display.Volume);
+    }
+
+    [Fact]
+    public void LeaseExpiry_ClearsTestValuesToo()
+    {
+        var now = new DateTime(2026, 12, 22, 9, 0, 0, DateTimeKind.Utc);
+        using var leases = new MockLeaseManager(Path.Combine(_folder, "expiry-" + MockLeaseManager.FileName), utcNow: () => now);
+        leases.LeaseEnded += MockMode.ClearMockedValues;
+        var command = new MockSetCommand(leases, DeviceManager.GetDeviceForKey);
+        leases.Enable(_display.Key, TimeSpan.FromHours(1), MockSource.Console);
+        command.MockSet($"{_display.Key} power true");
+
+        now = now.AddHours(1);
+        leases.CheckExpiry();
+
+        _display.PowerIsOnFeedback.InTestMode.Should().BeFalse();
+    }
+
+    [Fact]
+    public void ClearTestValues_AlsoCoversTheFeedbacksCollection_AndSurvivesAThrowingValue()
+    {
+        var device = Add(new CollectionDevice("collection-" + Guid.NewGuid().ToString("N")[..8]));
+        device.Healthy.SetTestValue(true);
+        device.Broken.SetTestValue(5);
+        var errors = new List<string>();
+
+        var cleared = MockFeedbackMembers.ClearTestValues(device, (name, _) => errors.Add(name));
+
+        cleared.Should().BeEquivalentTo("healthy", "broken");
+        errors.Should().Equal("broken");
+        device.Healthy.InTestMode.Should().BeFalse();
+        device.Broken.InTestMode.Should().BeFalse("test mode is off even though the live value couldn't be read");
+    }
+
+    // ---- registration ----
+
+    [Fact]
+    public void Register_AddsMockSet_AtTheMockAccessLevel_WithShortHelp()
+    {
+        var console = new RecordingConsole();
+
+        _command.Register(console);
+
+        console.Added.Should().ContainSingle();
+        var (name, help, level) = console.Added[0];
+        name.Should().Be("mockset");
+        level.Should().Be(MockConsoleCommands.AccessLevel);
+        System.Text.Encoding.UTF8.GetByteCount(help).Should().BeLessThanOrEqualTo(79);
+    }
+
+    // ---- fakes ----
+
+    private sealed class TestDisplay : IKeyName, IHasPowerControlWithFeedback, IBasicVolumeWithFeedback, IHasMuteControlWithFeedback, IWarmingCooling
+    {
+        public TestDisplay(string key)
+        {
+            Key = key;
+            PowerIsOnFeedback = new BoolFeedback(() => PowerIsOn);
+            VolumeLevelFeedback = new IntFeedback(() => Volume);
+            MuteFeedback = new BoolFeedback(() => false);
+            IsWarmingUpFeedback = new BoolFeedback(() => false);
+            IsCoolingDownFeedback = new BoolFeedback(() => false);
+            PowerIsOnFeedback.FireUpdate();
+            VolumeLevelFeedback.FireUpdate();
+        }
+
+        public string Key { get; }
+        public string Name => "Test display";
+        public bool PowerIsOn { get; set; }
+        public int Volume { get; set; } = 20000;
+
+        public BoolFeedback PowerIsOnFeedback { get; }
+        public IntFeedback VolumeLevelFeedback { get; }
+        public BoolFeedback MuteFeedback { get; }
+        public BoolFeedback IsWarmingUpFeedback { get; }
+        public BoolFeedback IsCoolingDownFeedback { get; }
+
+        public void PowerOn() { }
+        public void PowerOff() { }
+        public void PowerToggle() { }
+        public void VolumeUp(bool pressRelease) { }
+        public void VolumeDown(bool pressRelease) { }
+        public void MuteToggle() { }
+        public void MuteOn() { }
+        public void MuteOff() { }
+        public void SetVolume(ushort level) { }
+    }
+
+    private sealed class ExplicitPowerDevice : IKeyed, IHasPowerControlWithFeedback
+    {
+        public ExplicitPowerDevice(string key) => Key = key;
+        public string Key { get; }
+        public BoolFeedback Power { get; } = new(() => false);
+        BoolFeedback IHasPowerControlWithFeedback.PowerIsOnFeedback => Power;
+        public void PowerOn() { }
+        public void PowerOff() { }
+        public void PowerToggle() { }
+    }
+
+    private sealed class TwoMutesDevice : IKeyName, IBasicVolumeWithFeedback, IHasMuteControlWithFeedback
+    {
+        public TwoMutesDevice(string key) => Key = key;
+        public string Key { get; }
+        public string Name => "Two mutes";
+        public BoolFeedback ProgramMute { get; } = new(() => false);
+        public BoolFeedback PrivacyMute { get; } = new(() => false);
+        public IntFeedback VolumeLevelFeedback { get; } = new(() => 0);
+        BoolFeedback IBasicVolumeWithFeedback.MuteFeedback => ProgramMute;
+        BoolFeedback IHasMuteControlWithFeedback.MuteFeedback => PrivacyMute;
+        public void VolumeUp(bool pressRelease) { }
+        public void VolumeDown(bool pressRelease) { }
+        public void MuteToggle() { }
+        public void MuteOn() { }
+        public void MuteOff() { }
+        public void SetVolume(ushort level) { }
+    }
+
+    private sealed class CollectionDevice : IHasFeedback
+    {
+        public CollectionDevice(string key)
+        {
+            Key = key;
+            Feedbacks.Add(Healthy);
+            Feedbacks.Add(Broken);
+        }
+
+        public string Key { get; }
+        public BoolFeedback Healthy { get; } = new("healthy", () => false);
+        public IntFeedback Broken { get; } = new("broken", () => throw new InvalidOperationException("device gone"));
+        public FeedbackCollection<Feedback> Feedbacks { get; } = new();
+    }
+
+    private sealed class RecordingConsole : ICrestronConsole
+    {
+        public List<(string Name, string Help, ConsoleAccessLevel Level)> Added { get; } = new();
+        public void PrintLine(string message) { }
+        public void Print(string message) { }
+        public void ConsoleCommandResponse(string message) { }
+        public void AddNewConsoleCommand(Action<string> callback, string command, string helpText, ConsoleAccessLevel accessLevel) =>
+            Added.Add((command, helpText, accessLevel));
+    }
+}

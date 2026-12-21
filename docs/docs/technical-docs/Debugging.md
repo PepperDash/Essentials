@@ -350,3 +350,41 @@ Takes every device out of mock mode.
 CP4N>mockclearall:1
 Mock mode off for 2 devices.
 ```
+
+### `mockset:[slot] [deviceKey] [member (optional)] [value (optional)]`
+
+Sets a feedback value on a device in mock mode. Bridges, Mobile Control and the debug app all see the value, and it wins over the device's own until mock mode ends for the device. Then, by `mockoff`, `mockclearall` or the lease expiring, every value set this way returns to the device's live value.
+
+The member is a feedback the device exposes through an interface, such as `IHasPowerControlWithFeedback.PowerIsOnFeedback`. Name it in any of these ways (case doesn't matter):
+
+- **Property name:** `PowerIsOnFeedback`
+- **Without "Feedback":** `PowerIsOn`
+- **With its interface:** `IHasPowerControlWithFeedback.PowerIsOnFeedback`, needed only when two interfaces give the device different feedbacks under one name
+- **Short name:** `power`, `volume`, `mute`, `warming` or `cooling`
+
+Values:
+
+| Kind | Accepts |
+|---|---|
+| bool | `true`/`false`, `on`/`off`, `yes`/`no`, `1`/`0` |
+| int | a whole number; volume runs 0 to 65535 |
+| string | any text |
+
+With only a device key, `mockset` lists the device's members, their kinds and current values. Members come from the device's interfaces, not from `devfb`, so the names can differ: `devfb` shows a mock display's power as `PowerOnFeedback`.
+
+```sh
+CP4N>mockset:1 display-1 power true
+display-1: PowerIsOnFeedback = true (mocked)
+
+CP4N>mockset:1 display-1
+display-1 members (mockset display-1 <member> <value>):
+  IsCoolingDownFeedback  bool  false               IWarmingCooling
+  IsWarmingUpFeedback    bool  false               IWarmingCooling
+  MuteFeedback           bool  false               IBasicVolumeWithFeedback
+  PowerIsOnFeedback      bool  true (mocked)       IHasPowerControlWithFeedback
+  VolumeLevelFeedback    int   32768               IBasicVolumeWithFeedback
+  Short names: power = PowerIsOnFeedback, volume = VolumeLevelFeedback, mute = MuteFeedback, warming = IsWarmingUpFeedback, cooling = IsCoolingDownFeedback
+
+CP4N>mockset:1 display-2 power true
+display-2 isn't in mock mode. Turn it on first with: mockon display-2
+```
