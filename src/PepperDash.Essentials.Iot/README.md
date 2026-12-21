@@ -41,6 +41,7 @@ commands), and the reason is logged.
 |---|---|---|
 | `comm-status` | `ICommunicationMonitor` or `IOnline`; identity from `IDeviceInfoProvider` | Nothing new: devices that already have a communication monitor are reported when listed in `features.comm-status.devices` |
 | `debug-level` | (the `iotpush` device itself) | Nothing: the console debug level is set from the cloud |
+| `identity` | (the `iotpush` device itself) | Nothing: the processor's serial number, MAC address, host name and IP address are reported at every connect |
 | `rating` | `IHasSessionFeedback` | Raise `SessionFeedbackReceived` with a `SessionFeedbackEventArgs` for each rating |
 | `help` | `IHasHelpRequests` | Expose `public HelpRequestChannel HelpRequests { get; } = new HelpRequestChannel();`. The panel calls `HelpRequests.SendRequest(message, user)` when someone asks for help, and subscribes to `HelpRequests.ResponseReceived` to show the answer. The IoT feature subscribes to `HelpRequests.Requested` and calls `HelpRequests.ReceiveResponse(...)` when an answer arrives |
 
@@ -93,7 +94,8 @@ id) is given by Portal when push is set up for the processor.
             "comm-status": { "devices": [ "display-1", "codec-1" ] },
             "rating": { "devices": [ "room-1" ] },
             "help": { "devices": [ "room-1" ] },
-            "debug-level": {}
+            "debug-level": {},
+            "identity": {}
         },
         "thingName": "<thingName>",
         "mode": "direct",
@@ -120,7 +122,8 @@ device of the core, and the thing's policy must allow `greengrass:Discover`.
             "comm-status": { "devices": [ "display-1", "codec-1" ] },
             "rating": { "devices": [ "room-1" ] },
             "help": { "devices": [ "room-1" ] },
-            "debug-level": {}
+            "debug-level": {},
+            "identity": {}
         },
         "thingName": "<thingName>",
         "mode": "discovery",
@@ -142,7 +145,7 @@ IoT setting.
 - A feature not named in `features` is off.
 - A device-level feature (`comm-status`, `rating`, `help`) reports only the device keys its `devices` lists (case
   ignored). With no `devices`, or an empty list, it reports nothing and logs one warning.
-- A processor-level feature (`debug-level`) is on when its key is named, with `{}`.
+- A processor-level feature (`debug-level`, `identity`) is on when its key is named, with `{}`.
 - A listed key with no such device, or a listed device without the feature's interface, is logged as a warning once
   all devices are loaded, and skipped. An unknown feature key is logged and ignored.
 

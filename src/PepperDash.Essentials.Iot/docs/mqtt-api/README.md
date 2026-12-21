@@ -13,6 +13,7 @@ is in the project's `README.md`.
 | `schemas/envelope.json` | The envelope every event, command and command reply carries |
 | `schemas/devices-state.json` | Shadow `device-push`, section `devices`: feature `comm-status` (state) |
 | `schemas/debug-level.json` | Shadow `device-push`, section `debug`: feature `debug-level` (desired) |
+| `schemas/identity.json` | Shadow `device-push`, section `identity`: feature `identity` (state) |
 | `schemas/rating-feedback-received.json` | Event `rating.feedback-received`: feature `rating` |
 | `schemas/help-requested.json` | Event `help.requested`: feature `help` |
 | `schemas/help-respond.json` | Command `help.respond`: feature `help` |

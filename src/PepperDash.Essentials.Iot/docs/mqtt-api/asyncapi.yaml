@@ -2,7 +2,7 @@ asyncapi: 3.0.0
 id: urn:pepperdash:portal:essentials-iot-mqtt-api
 info:
   title: Essentials IoT MQTT API
-  version: 0.7.0
+  version: 0.8.0
   description: |
     MQTT contract between a Crestron processor running PepperDash Essentials v3 and Portal, direct to AWS IoT Core or
     through a site Greengrass core. Written from the processor's point of view: `send` = Essentials publishes,
@@ -19,7 +19,7 @@ info:
     | Credentials | The private key comes only from the processor's encrypted secret store. The device certificate and the optional root CA are read from `device.pem.crt` and `AmazonRootCA1.pem` in the program's `iot` folder (`/user/program{slot}/iot/`) when there, else from the store. A `certificate`, `privateKey` or `rootCa` property, or any value that looks like PEM, in the `iotpush` config is a config error: it is logged by property name (never the value) and nothing connects until it is removed. The thing's IoT policy must allow `greengrass:Discover` for `discovery` mode. |
     | MQTT version | 3.1.1 (the core broker). TLS 1.2 with the device certificate. `cleanSession` false, keep-alive 60 s. MQTT 5 features are not used. |
     | Connection status | Portal shows a `direct` device online or offline from AWS IoT Core's own connect and disconnect events for its client id, kept in the named shadow `device-connection`. That shadow is Portal's: the processor never reads or writes it, and its policy does not allow it. The processor sends nothing for this. Portal shows the device offline only after it has stayed disconnected for 90 s, so a program restart or a reconnect does not show as offline. A lost connection is seen once the broker gives up on it, 1.5 times the keep-alive (90 s), and then the same 90 s apply. Not used in `discovery` or `core` mode, where the processor connects to a site core. |
-    | Features | The `iotpush` device's `features` object is the one place that switches features on, by key (`comm-status`, `rating`, `debug-level`, `help`); nothing is sent for a feature it does not name. A device-level feature (`comm-status`, `rating`, `help`) reports only the device keys its `devices` lists, and none when the list is missing or empty; a processor-level feature (`debug-level`) is on when its key is present (`{}`). With the `iotpush` device's `enabled` false nothing connects and nothing is sent; cloud data is left as it is. |
+    | Features | The `iotpush` device's `features` object is the one place that switches features on, by key (`comm-status`, `rating`, `debug-level`, `identity`, `help`); nothing is sent for a feature it does not name. A device-level feature (`comm-status`, `rating`, `help`) reports only the device keys its `devices` lists, and none when the list is missing or empty; a processor-level feature (`debug-level`, `identity`) is on when its key is present (`{}`). With the `iotpush` device's `enabled` false nothing connects and nothing is sent; cloud data is left as it is. |
     | State | Named shadows from a fixed list (only `device-push` so far). A feature's shadow is named `device-push-{feature}`; a feature whose data can outgrow 8 KB is declared as paged and adds `device-push-{feature}-2`, `-3` and so on (none yet). `device-push` keeps its name. Each state or desired feature owns one section of one shadow: `reported.{section}.{key}` and `desired.{section}.{key}`, or the whole section `reported.{section}` for a feature with one entry per program (`debug`). Every path is fixed, the same on every processor, so Portal can define one property per path: `{key}` is a numbered slot (`devices.d1` to `devices.d16`, by position in `features.comm-status.devices`), never a key that changes per processor. Collections are objects keyed by id (an update merges objects and replaces arrays). `null` deletes a key. Updates are partial: only what changed. Every full report carries `reported.schemaVersion`. |
     | Desired | Portal writes `desired.{section}.{key}` or, for a one-entry section, `desired.{section}` (one field or many). The processor reads it from the `get` reply at connect and from each `update/delta`, applies it if valid, then reports what it now holds at the same path under `reported`, so the delta clears. Invalid or unknown entries are logged and ignored. The processor never writes `desired`. |
     | At every connect | For each shadow in use, the processor subscribes to `update/delta`, `get/accepted`, `get/rejected`, `update/accepted` and `update/rejected`; sends every entry in full (with `schemaVersion`); then publishes an empty `get`. From the `get/accepted` reply it applies `desired`, deletes (with `null`) entries in its own sections that it no longer reports and fields of its entries that the entry no longer has (such as what a slot's earlier device left), and deletes the whole section of any state or desired feature the processor has switched off. `get/rejected` with code 404 means the shadow has no document yet. |
@@ -37,7 +37,10 @@ info:
     | `comm-status` | state | shadow `device-push`, section `devices`, slots `d1` to `d16` for the devices `features.comm-status.devices` lists | 0.1.0; slots and `key` in 0.4.0 (before: keyed by device key) |
     | `rating` | event | `device-push/v1/{thingName}/evt/rating/feedback-received` | 0.2.0; `deviceName` added in 0.3.0 |
     | `debug-level` | desired | shadow `device-push`, the fixed path `debug.level` | 0.3.0; fixed path in 0.4.0 (before: `debug.{iotpushKey}.level`) |
+    | `identity` | state | shadow `device-push`, the fixed section `identity`: the processor's serial number, MAC address, host name and IP address | 0.8.0 |
     | `help` | event and command | `device-push/v1/{thingName}/evt/help/requested` out; `device-push/v1/{thingName}/cmd/help/respond` in, answered on `.../accepted` or `.../rejected` | 0.5.0 |
+
+    **0.8.0:** adds the `identity` feature: the processor's own identifiers at `identity` of the `device-push` shadow.
 
     **0.7.0:** documents how Portal shows a `direct` device online or offline ("Connection status" above). No message changed.
 
@@ -285,9 +288,10 @@ components:
                 allOf:
                   - $ref: './schemas/devices-state.json'
                   - $ref: './schemas/debug-level.json'
+                  - $ref: './schemas/identity.json'
       examples:
         - name: fullReportAtConnect
-          summary: The full report at connect, with comm-status and debug-level switched on.
+          summary: The full report at connect, with comm-status, debug-level and identity switched on.
           payload:
             state:
               reported:
@@ -306,6 +310,11 @@ components:
                       ipAddress: 192.0.2.21
                 debug:
                   level: Information
+                identity:
+                  serialNumber: 1234ABCD
+                  macAddress: '00:00:5e:00:53:01'
+                  hostName: RMC4-ROOM1
+                  ipAddress: 192.0.2.10
         - name: debugLevelApplied
           summary: After Portal set the level to Debug.
           payload:

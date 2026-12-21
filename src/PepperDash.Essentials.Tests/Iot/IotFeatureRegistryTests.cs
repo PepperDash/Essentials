@@ -180,10 +180,10 @@ public sealed class IotFeatureRegistryTests : IDisposable
     }
 
     [Fact]
-    public void TheShippedRegistry_OnlyDebugLevelIsProcessorLevel()
+    public void TheShippedRegistry_OnlyDebugLevelAndIdentityAreProcessorLevel()
     {
         IotFeatureFactoryRegistry.Entries.Where(e => !e.DeviceScoped).Select(e => e.FeatureKey)
-            .Should().Equal(DebugLevelFeature.FeatureName);
+            .Should().Equal(DebugLevelFeature.FeatureName, IdentityFeature.FeatureName);
     }
 
     [Fact]

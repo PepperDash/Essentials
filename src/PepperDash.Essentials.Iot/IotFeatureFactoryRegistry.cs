@@ -171,6 +171,17 @@ internal static class IotFeatureFactoryRegistry
                 deviceScoped: false
             ),
 
+            // ── Processor identity ───────────────────────────────────────────────────
+            new IotFeatureFactoryEntry(
+                typeof(IotPushDevice),
+                IdentityFeature.FeatureName,
+                d => new IdentityFeature(d),
+                predicate: IdentityFeature.Qualifies,
+                shadow: IdentityFeature.FeatureShadow,
+                sectionKey: IdentityFeature.Section,
+                deviceScoped: false
+            ),
+
             // ── Room events ──────────────────────────────────────────────────────────
             new IotFeatureFactoryEntry(
                 typeof(IHasSessionFeedback),

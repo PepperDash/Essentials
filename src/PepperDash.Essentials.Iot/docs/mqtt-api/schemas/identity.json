@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "device-push shadow: identity (feature identity)",
+  "description": "What the processor running the program reports about itself, in the `identity` section of the `device-push` shadow. Feature `identity`, a state feature, processor-level: one fixed entry, the same path on every processor. The serial number comes from the processor, the MAC address, host name and IP address from its LAN adapter. The shape is `deviceIdentity` in common.json: fields the processor does not give, or gives blank, are left out, and the MAC address is normalized. Reported in full at every connect; a new IP address breaks the MQTT connection, and the reconnect reports the new one. Kept apart from anything Portal polls, so the two can be compared. When the processor switches identity off, the section is deleted at the next connect. Source: src/PepperDash.Essentials.Iot/Features/IdentityFeature.cs.",
+  "type": "object",
+  "properties": {
+    "identity": {
+      "description": "The processor's identity. `null` deletes the section.",
+      "oneOf": [
+        {
+          "$ref": "./common.json#/$defs/deviceIdentity"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "identity": {
+        "serialNumber": "1234ABCD",
+        "macAddress": "00:00:5e:00:53:01",
+        "hostName": "RMC4-ROOM1",
+        "ipAddress": "192.0.2.10"
+      }
+    }
+  ]
+}
