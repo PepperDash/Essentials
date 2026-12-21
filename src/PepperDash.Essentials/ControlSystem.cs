@@ -316,8 +316,31 @@ public class ControlSystem : CrestronControlSystem, ILoadConfig, IInitialization
     /// <summary>
     /// Begins the process of loading resources including plugins and configuration data
     /// </summary>
-    public void GoWithLoad()
+    /// <remarks>
+    /// The configuration loads into the running program once. After that, this restarts the program
+    /// so the configuration loads from a clean start (see <see cref="ConfigLoadGate"/>).
+    /// </remarks>
+    public void GoWithLoad() => _configLoadGate.Run(LoadConfiguration);
+
+    private readonly ConfigLoadGate _configLoadGate = new(
+        () => CrestronEnvironment.DevicePlatform == eDevicePlatform.Appliance,
+        RestartProgram);
+
+    private static void RestartProgram()
     {
+        // Let a caller such as the web API's loadConfig send its response before the program stops.
+        Task.Run(async () =>
+        {
+            await Task.Delay(500);
+            var response = string.Empty;
+            CrestronConsole.SendControlSystemCommand($"progres -p:{InitialParametersClass.ApplicationNumber}", ref response);
+        });
+    }
+
+    /// <returns>True once it has started building devices, even if it failed after that.</returns>
+    private bool LoadConfiguration()
+    {
+        var buildingDevices = false;
         try
         {
             Debug.SetDoNotLoadConfigOnNextBoot(false);
@@ -344,6 +367,7 @@ public class ControlSystem : CrestronControlSystem, ILoadConfig, IInitialization
 
                 CheckPluginVersionsAgainstConfig();
 
+                buildingDevices = true;
                 Load();
                 Debug.LogMessage(LogEventLevel.Information, "Essentials load complete");
             }
@@ -373,6 +397,7 @@ public class ControlSystem : CrestronControlSystem, ILoadConfig, IInitialization
             SystemMonitor.ProgramInitialization.ProgramInitializationComplete = true;
         }
 
+        return buildingDevices;
     }
 
 
@@ -495,8 +520,8 @@ public class ControlSystem : CrestronControlSystem, ILoadConfig, IInitialization
     /// </summary>
     void Load()
     {
-        // Each load signals its own tie lines loaded. A reload (the go command, the web API's config
-        // load) doesn't tear down first, so the previous load's state would otherwise carry over.
+        // Each load signals its own tie lines loaded. A load runs once per program start (a later
+        // request restarts the program), but don't rely on that state being fresh.
         DeviceManager.ResetTieLinesLoaded();
         DeviceManager.InitializationExceptionsTarget = this;
 

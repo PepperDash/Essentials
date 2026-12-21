@@ -477,6 +477,52 @@ public sealed class DeviceManagerTests : IDisposable
         }
     }
 
+    // ---- A device the manager refused doesn't initialize ----
+
+    private sealed class SignallingDevice : EssentialsDevice
+    {
+        public SignallingDevice(string key) : base(key) { }
+
+        public ManualResetEventSlim InitializeCalled { get; } = new();
+
+        protected override void Initialize() => InitializeCalled.Set();
+    }
+
+    [Fact]
+    public void ADeviceRefusedForADuplicateKey_DoesNotInitialize()
+    {
+        DeviceManager.Initialize(null!);
+        var key = $"duplicate-{Guid.NewGuid():N}";
+        var registered = new SignallingDevice(key);
+        var refused = new SignallingDevice(key);
+        DeviceManager.AddDevice(registered);
+        DeviceManager.AddDevice(refused);
+        try
+        {
+            DeviceManager.ActivateAll();
+
+            registered.InitializeCalled.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+            refused.InitializeCalled.Wait(TimeSpan.FromMilliseconds(500)).Should().BeFalse();
+            refused.IsInitialized.Should().BeFalse();
+        }
+        finally
+        {
+            DeviceManager.RemoveDevice(registered);
+        }
+    }
+
+    [Fact]
+    public void ADeviceNotInTheManager_StillInitializes()
+    {
+        // e.g. a child device a plugin builds without adding it, whose key no other device has
+        DeviceManager.Initialize(null!);
+        var child = new SignallingDevice($"unregistered-{Guid.NewGuid():N}");
+
+        DeviceManager.ActivateAll();
+
+        child.InitializeCalled.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+    }
+
     // ---- What a failing tie-lines-loaded callback logs ----
 
     private sealed class CaptureSink : ILogEventSink
