@@ -27,7 +27,7 @@ namespace PepperDash.Essentials.Touchpanel
     /// Mobile Control touchpanel controller that provides app control, Zoom integration, 
     /// and mobile control functionality for Crestron touchpanels.
     /// </summary>
-    public class MobileControlTouchpanelController : TouchpanelBase, IHasFeedback, ITswAppControl, ITswZoomControl, ITswSetupControl, IDeviceInfoProvider, IMobileControlCrestronTouchpanelController, ITheme, ICommunicationMonitor
+    public class MobileControlTouchpanelController : TouchpanelBase, IHasFeedback, ITswAppControl, ITswZoomControl, ITswSetupControl, ILevelControls, IDeviceInfoProvider, IMobileControlCrestronTouchpanelController, ITheme, ICommunicationMonitor
     {
         private readonly MobileControlTouchpanelProperties localConfig;
         private IMobileControlRoomMessenger _bridge;
@@ -81,6 +81,15 @@ namespace PepperDash.Essentials.Touchpanel
 
         /// <inheritdoc />
         public bool EnterSetupSupported => _enterSetup != null;
+
+        private const string BrightnessKey = "brightness";
+        private const string VolumeKey = "volume";
+
+        /// <summary>
+        /// The panel's own screen brightness and speaker volume. Empty on panels without them.
+        /// </summary>
+        public Dictionary<string, IBasicVolumeWithFeedback> LevelControlPoints { get; } =
+            new Dictionary<string, IBasicVolumeWithFeedback>();
 
         private string _appUrl;
 
@@ -322,6 +331,7 @@ namespace PepperDash.Essentials.Touchpanel
         private void RegisterForExtenders()
         {
             RegisterSystemExtender();
+            RegisterLevelControls();
 
             if (Panel is TswXX70Base || Panel is TsxBase)
             {
@@ -464,6 +474,105 @@ namespace PepperDash.Essentials.Touchpanel
             }
 
             _enterSetup();
+        }
+
+        /// <summary>
+        /// Builds the panel's brightness and volume levels. The system extender types differ between
+        /// the x70 and 1080 families, though their signals have the same names.
+        /// </summary>
+        private void RegisterLevelControls()
+        {
+            try
+            {
+                switch (Panel)
+                {
+                    case TswXX70Base x70:
+                    {
+                        var system = x70.ExtenderSystemReservedSigs;
+
+                        AddBrightness(system,
+                            () => system.LcdBrightnessFeedback.UShortValue,
+                            level =>
+                            {
+                                LogBrightnessRequest(level, system.LcdBrightnessFeedback.UShortValue,
+                                    system.LcdBrightnessAutoOnFeedback.BoolValue);
+                                system.LcdBrightness.UShortValue = level;
+                            },
+                            press => system.LcdBrightnessUp.BoolValue = press,
+                            press => system.LcdBrightnessDown.BoolValue = press);
+
+                        AddVolume(x70.ExtenderAudioReservedSigs);
+                        break;
+                    }
+
+                    case TsxBase tsx:
+                    {
+                        var system = tsx.ExtenderSystemReservedSigs;
+
+                        AddBrightness(system,
+                            () => system.LcdBrightnessFeedback.UShortValue,
+                            level =>
+                            {
+                                LogBrightnessRequest(level, system.LcdBrightnessFeedback.UShortValue,
+                                    system.LcdBrightnessAutoOnFeedback.BoolValue);
+                                system.LcdBrightness.UShortValue = level;
+                            },
+                            press => system.LcdBrightnessUp.BoolValue = press,
+                            press => system.LcdBrightnessDown.BoolValue = press);
+
+                        AddVolume(tsx.ExtenderAudioReservedSigs);
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                this.LogWarning("Panel brightness and volume are unavailable: {message}", ex.Message);
+                this.LogDebug(ex, "Stack Trace: ");
+            }
+        }
+
+        private void AddBrightness(DeviceExtender system, Func<ushort> getLevel, Action<ushort> setLevel,
+            Action<bool> raise, Action<bool> lower)
+        {
+            // RegisterSystemExtender has already called Use() on this extender
+            AddLevel(system, new PanelLevelControl(BrightnessKey, "Brightness", getLevel, setLevel, raise, lower));
+        }
+
+        private void LogBrightnessRequest(ushort requested, ushort reported, bool autoBrightnessOn)
+        {
+            this.LogDebug("Setting brightness to {requested}. Panel reports {reported}, automatic brightness on: {autoBrightnessOn}",
+                requested, reported, autoBrightnessOn);
+        }
+
+        private void AddVolume(TsxCcsUcCodec100AudioReservedSigs audio)
+        {
+            audio.Use();
+
+            AddLevel(audio, new PanelLevelControl(VolumeKey, "Volume",
+                () => audio.AllAudioVolumeFeedback.UShortValue,
+                level => audio.AllAudioVolume.UShortValue = level,
+                press => audio.AllAudioVolumeUp.BoolValue = press,
+                press => audio.AllAudioVolumeDown.BoolValue = press,
+                () => audio.AllAudioOffFeedback.BoolValue,
+                mute =>
+                {
+                    if (mute) audio.AllAudioOff();
+                    else audio.AllAudioOn();
+                }));
+        }
+
+        private void AddLevel(DeviceExtender extender, PanelLevelControl level)
+        {
+            LevelControlPoints.Add(level.Key, level);
+
+            extender.DeviceExtenderSigChange += (e, a) =>
+            {
+                this.LogVerbose("{level} extender args: {event}:{sig}:{type}:{boolValue}:{ushortValue}",
+                    level.Name, a.Event, a.Sig.Number, a.Sig.Type, a.Sig.BoolValue, a.Sig.UShortValue);
+
+                level.Update();
+            };
         }
 
         private void RegisterAppControlExtender()
@@ -643,6 +752,9 @@ namespace PepperDash.Essentials.Touchpanel
                 this.LogDebug("panel is online");
 
                 UpdateFeedbacks();
+
+                foreach (var level in LevelControlPoints.Values.OfType<PanelLevelControl>()) level.Update();
+
                 Panel.StringInput[1].StringValue = _appUrl;
                 Panel.StringInput[2].StringValue = QrCodeUrlFeedback.StringValue;
                 Panel.StringInput[3].StringValue = McServerUrlFeedback.StringValue;
@@ -1053,7 +1165,7 @@ namespace PepperDash.Essentials.Touchpanel
         /// </summary>
         public MobileControlTouchpanelControllerFactory()
         {
-            TypeNames = new List<string>() { "mccrestronapp", "mctsw550", "mctsw750", "mctsw1050", "mctsw560", "mctsw760", "mctsw1060", "mctsw570", "mctsw770", "mcts770", "mctsw1070", "mcts1070", "mctsw1080", "mcts1080", "mcxpanel", "mcdge1000", "mcucengineflexteams" };
+            TypeNames = new List<string>() { "mccrestronapp", "mctsw550", "mctsw750", "mctsw1050", "mctsw560", "mctsw760", "mctsw1060", "mctsw570", "mctsw770", "mcts770", "mctsw770gv", "mcts770gv", "mctsw1070", "mcts1070", "mctsw1070gv", "mcts1070gv", "mctsw1080", "mcts1080", "mctsw1080gv", "mcts1080gv", "mcxpanel", "mcdge1000", "mcucengineflexteams" };
             MinimumEssentialsFrameworkVersion = "2.0.0";
 
             factories = new Dictionary<string, Func<uint, CrestronControlSystem, string, BasicTriListWithSmartObject>>
@@ -1075,11 +1187,17 @@ namespace PepperDash.Essentials.Touchpanel
                 {"tsw1060", (id, controlSystem, projectName) => new Tsw1060(id, controlSystem)},
                 {"tsw570", (id, controlSystem, projectName) => new Tsw570(id, controlSystem)},
                 {"tsw770", (id, controlSystem, projectName) => new Tsw770(id, controlSystem)},
+                {"tsw770gv", (id, controlSystem, projectName) => new Tsw770GV(id, controlSystem)},
                 {"ts770", (id, controlSystem, projectName) => new Ts770(id, controlSystem)},
+                {"ts770gv", (id, controlSystem, projectName) => new Ts770GV(id, controlSystem)},
                 {"tsw1070", (id, controlSystem, projectName) => new Tsw1070(id, controlSystem)},
+                {"tsw1070gv", (id, controlSystem, projectName) => new Tsw1070GV(id, controlSystem)},
                 {"ts1070", (id, controlSystem, projectName) => new Ts1070(id, controlSystem)},
+                {"ts1070gv", (id, controlSystem, projectName) => new Ts1070GV(id, controlSystem)},
                 {"tsw1080", (id, controlSystem, projectName) => new Tsw1080(id, controlSystem)},
+                {"tsw1080gv", (id, controlSystem, projectName) => new Tsw1080GV(id, controlSystem)},
                 {"ts1080", (id, controlSystem, projectName) => new Ts1080(id, controlSystem)},
+                {"ts1080gv", (id, controlSystem, projectName) => new Ts1080GV(id, controlSystem)},
                 {"dge1000", (id, controlSystem, projectName) => new Dge1000(id, controlSystem)},
                 {"ucengineflexteams", (id, controlSystem, projectName) => new UcEngineFlexTeams(id, controlSystem)}
             };

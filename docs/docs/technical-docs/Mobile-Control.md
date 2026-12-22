@@ -97,6 +97,22 @@ every touchpanel device reports the `ITswSetupControl` interface whether or not 
 Setup is supported on x50, x60, x70 and 1080 panels and the DGE-1000. It isn't supported on xPanel, the
 Crestron app or the UC engine, where the request is logged and ignored.
 
+#### Touchpanel brightness and volume
+
+On x70 and 1080 panels, the panel's own screen brightness and speaker volume are level controls on the
+touchpanel device, with the point keys `brightness` and `volume`:
+
+- `/device/{touchpanelKey}/volume/level` with `{ "value": 0-65535 }`
+- `/device/{touchpanelKey}/volume/volumeUp` and `volumeDown` (press and hold)
+- `/device/{touchpanelKey}/volume/muteOn`, `muteOff` and `muteToggle`
+
+`brightness` takes the same messages, but can't be muted and always reports unmuted. The full status
+includes `levelControls.{point}.level` and `.muted`. On other panels `levelControls` is empty, so enable
+each control only when its point is present.
+
+While a panel's automatic brightness is on, it may override the level sent. Essentials doesn't change
+that setting.
+
 #### Touchpanel button toolbar (virtual keys)
 
 On x70 and 1080 panels, the optional `panelButtonToolbar` property on the touchpanel device sets how
