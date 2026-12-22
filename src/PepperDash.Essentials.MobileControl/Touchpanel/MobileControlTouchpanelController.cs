@@ -27,7 +27,7 @@ namespace PepperDash.Essentials.Touchpanel
     /// Mobile Control touchpanel controller that provides app control, Zoom integration, 
     /// and mobile control functionality for Crestron touchpanels.
     /// </summary>
-    public class MobileControlTouchpanelController : TouchpanelBase, IHasFeedback, ITswAppControl, ITswZoomControl, ITswSetupControl, IDeviceInfoProvider, IMobileControlCrestronTouchpanelController, ITheme, ICommunicationMonitor
+    public class MobileControlTouchpanelController : TouchpanelBase, IHasFeedback, ITswAppControl, ITswZoomControl, ITswSetupControl, ILevelControls, IDeviceInfoProvider, IMobileControlCrestronTouchpanelController, ITheme, ICommunicationMonitor
     {
         private readonly MobileControlTouchpanelProperties localConfig;
         private IMobileControlRoomMessenger _bridge;
@@ -81,6 +81,15 @@ namespace PepperDash.Essentials.Touchpanel
 
         /// <inheritdoc />
         public bool EnterSetupSupported => _enterSetup != null;
+
+        private const string BrightnessKey = "brightness";
+        private const string VolumeKey = "volume";
+
+        /// <summary>
+        /// The panel's own screen brightness and speaker volume. Empty on panels without them.
+        /// </summary>
+        public Dictionary<string, IBasicVolumeWithFeedback> LevelControlPoints { get; } =
+            new Dictionary<string, IBasicVolumeWithFeedback>();
 
         private string _appUrl;
 
@@ -322,6 +331,7 @@ namespace PepperDash.Essentials.Touchpanel
         private void RegisterForExtenders()
         {
             RegisterSystemExtender();
+            RegisterLevelControls();
 
             if (Panel is TswXX70Base || Panel is TsxBase)
             {
@@ -464,6 +474,83 @@ namespace PepperDash.Essentials.Touchpanel
             }
 
             _enterSetup();
+        }
+
+        /// <summary>
+        /// Builds the panel's brightness and volume levels. The system extender types differ between
+        /// the x70 and 1080 families, though their signals have the same names.
+        /// </summary>
+        private void RegisterLevelControls()
+        {
+            try
+            {
+                switch (Panel)
+                {
+                    case TswXX70Base x70:
+                    {
+                        var system = x70.ExtenderSystemReservedSigs;
+
+                        AddBrightness(system,
+                            () => system.LcdBrightnessFeedback.UShortValue,
+                            level => system.LcdBrightness.UShortValue = level,
+                            press => system.LcdBrightnessUp.BoolValue = press,
+                            press => system.LcdBrightnessDown.BoolValue = press);
+
+                        AddVolume(x70.ExtenderAudioReservedSigs);
+                        break;
+                    }
+
+                    case TsxBase tsx:
+                    {
+                        var system = tsx.ExtenderSystemReservedSigs;
+
+                        AddBrightness(system,
+                            () => system.LcdBrightnessFeedback.UShortValue,
+                            level => system.LcdBrightness.UShortValue = level,
+                            press => system.LcdBrightnessUp.BoolValue = press,
+                            press => system.LcdBrightnessDown.BoolValue = press);
+
+                        AddVolume(tsx.ExtenderAudioReservedSigs);
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                this.LogWarning("Panel brightness and volume are unavailable: {message}", ex.Message);
+                this.LogDebug(ex, "Stack Trace: ");
+            }
+        }
+
+        private void AddBrightness(DeviceExtender system, Func<ushort> getLevel, Action<ushort> setLevel,
+            Action<bool> raise, Action<bool> lower)
+        {
+            // RegisterSystemExtender has already called Use() on this extender
+            AddLevel(system, new PanelLevelControl(BrightnessKey, "Brightness", getLevel, setLevel, raise, lower));
+        }
+
+        private void AddVolume(TsxCcsUcCodec100AudioReservedSigs audio)
+        {
+            audio.Use();
+
+            AddLevel(audio, new PanelLevelControl(VolumeKey, "Volume",
+                () => audio.AllAudioVolumeFeedback.UShortValue,
+                level => audio.AllAudioVolume.UShortValue = level,
+                press => audio.AllAudioVolumeUp.BoolValue = press,
+                press => audio.AllAudioVolumeDown.BoolValue = press,
+                () => audio.AllAudioOffFeedback.BoolValue,
+                mute =>
+                {
+                    if (mute) audio.AllAudioOff();
+                    else audio.AllAudioOn();
+                }));
+        }
+
+        private void AddLevel(DeviceExtender extender, PanelLevelControl level)
+        {
+            LevelControlPoints.Add(level.Key, level);
+
+            extender.DeviceExtenderSigChange += (e, a) => level.Update();
         }
 
         private void RegisterAppControlExtender()
@@ -643,6 +730,9 @@ namespace PepperDash.Essentials.Touchpanel
                 this.LogDebug("panel is online");
 
                 UpdateFeedbacks();
+
+                foreach (var level in LevelControlPoints.Values.OfType<PanelLevelControl>()) level.Update();
+
                 Panel.StringInput[1].StringValue = _appUrl;
                 Panel.StringInput[2].StringValue = QrCodeUrlFeedback.StringValue;
                 Panel.StringInput[3].StringValue = McServerUrlFeedback.StringValue;
