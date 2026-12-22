@@ -492,7 +492,12 @@ namespace PepperDash.Essentials.Touchpanel
 
                         AddBrightness(system,
                             () => system.LcdBrightnessFeedback.UShortValue,
-                            level => system.LcdBrightness.UShortValue = level,
+                            level =>
+                            {
+                                LogBrightnessRequest(level, system.LcdBrightnessFeedback.UShortValue,
+                                    system.LcdBrightnessAutoOnFeedback.BoolValue);
+                                system.LcdBrightness.UShortValue = level;
+                            },
                             press => system.LcdBrightnessUp.BoolValue = press,
                             press => system.LcdBrightnessDown.BoolValue = press);
 
@@ -506,7 +511,12 @@ namespace PepperDash.Essentials.Touchpanel
 
                         AddBrightness(system,
                             () => system.LcdBrightnessFeedback.UShortValue,
-                            level => system.LcdBrightness.UShortValue = level,
+                            level =>
+                            {
+                                LogBrightnessRequest(level, system.LcdBrightnessFeedback.UShortValue,
+                                    system.LcdBrightnessAutoOnFeedback.BoolValue);
+                                system.LcdBrightness.UShortValue = level;
+                            },
                             press => system.LcdBrightnessUp.BoolValue = press,
                             press => system.LcdBrightnessDown.BoolValue = press);
 
@@ -527,6 +537,12 @@ namespace PepperDash.Essentials.Touchpanel
         {
             // RegisterSystemExtender has already called Use() on this extender
             AddLevel(system, new PanelLevelControl(BrightnessKey, "Brightness", getLevel, setLevel, raise, lower));
+        }
+
+        private void LogBrightnessRequest(ushort requested, ushort reported, bool autoBrightnessOn)
+        {
+            this.LogDebug("Setting brightness to {requested}. Panel reports {reported}, automatic brightness on: {autoBrightnessOn}",
+                requested, reported, autoBrightnessOn);
         }
 
         private void AddVolume(TsxCcsUcCodec100AudioReservedSigs audio)
@@ -550,7 +566,13 @@ namespace PepperDash.Essentials.Touchpanel
         {
             LevelControlPoints.Add(level.Key, level);
 
-            extender.DeviceExtenderSigChange += (e, a) => level.Update();
+            extender.DeviceExtenderSigChange += (e, a) =>
+            {
+                this.LogVerbose("{level} extender args: {event}:{sig}:{type}:{boolValue}:{ushortValue}",
+                    level.Name, a.Event, a.Sig.Number, a.Sig.Type, a.Sig.BoolValue, a.Sig.UShortValue);
+
+                level.Update();
+            };
         }
 
         private void RegisterAppControlExtender()
