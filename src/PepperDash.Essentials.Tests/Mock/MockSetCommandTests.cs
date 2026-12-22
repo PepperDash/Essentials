@@ -191,6 +191,37 @@ public sealed class MockSetCommandTests : IDisposable
     }
 
     [Fact]
+    public void MockMode_LogsWhereEachLeaseChangeCameFrom()
+    {
+        // The program's own lease manager, wired to the log as at startup. It can only be created once per process.
+        MockMode.Initialize(_folder);
+        var leases = MockMode.Leases;
+        var sink = new CaptureSink();
+        Debug.UpdateLoggerConfiguration(new LoggerConfiguration().MinimumLevel.Verbose().Enrich.FromLogContext().WriteTo.Sink(sink));
+        try
+        {
+            leases.Enable(_display.Key, TimeSpan.FromHours(1), MockSource.WebApi);
+            new MockSetCommand(leases, DeviceManager.GetDeviceForKey).MockSet($"{_display.Key} power true");
+            leases.Extend(_display.Key, TimeSpan.FromHours(1), MockSource.Console);
+            leases.Disable(_display.Key, MockSource.Console);
+        }
+        finally
+        {
+            Debug.UpdateLoggerConfiguration(new LoggerConfiguration().MinimumLevel.Verbose());
+        }
+
+        string? SourceOf(string text) => sink.Events
+            .Where(e => e.RenderMessage(null).StartsWith($"[MOCK] {_display.Key}: {text}"))
+            .Select(e => ((ScalarValue)e.Properties["Source"]).Value as string)
+            .Should().ContainSingle(text).Subject;
+
+        SourceOf("mock mode on").Should().Be("webapi");
+        SourceOf("mock mode extended").Should().Be("console");
+        SourceOf("mock mode off (turned off)").Should().Be("console");
+        SourceOf("mocked values cleared").Should().Be("console");
+    }
+
+    [Fact]
     public void MockSet_TestValueWinsOverTheDevicesLiveValue()
     {
         _leases.Enable(_display.Key, null, MockSource.Console);
