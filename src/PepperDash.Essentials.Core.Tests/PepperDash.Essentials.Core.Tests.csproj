@@ -67,6 +67,9 @@
     <Compile Include="..\PepperDash.Essentials.Core\Mock\MockLeaseOptions.cs" Link="Mock\MockLeaseOptions.cs" />
     <Compile Include="..\PepperDash.Essentials.Core\Mock\MockLeaseRules.cs" Link="Mock\MockLeaseRules.cs" />
     <Compile Include="..\PepperDash.Essentials.Core\Mock\MockLeaseManager.cs" Link="Mock\MockLeaseManager.cs" />
+    <Compile Include="..\PepperDash.Essentials.Core\Mock\MockSource.cs" Link="Mock\MockSource.cs" />
+    <Compile Include="..\PepperDash.Essentials.Core\Mock\MockDuration.cs" Link="Mock\MockDuration.cs" />
+    <Compile Include="..\PepperDash.Essentials.Core\Mock\MockConsoleCommands.cs" Link="Mock\MockConsoleCommands.cs" />
   </ItemGroup>
 
   <!-- Stamps this test assembly the way the Essentials NuGet packages stamp a plugin, so PluginAssemblyInspectorTests can read it back -->

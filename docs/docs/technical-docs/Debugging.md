@@ -282,3 +282,71 @@ RMC3>devjson:1 {"deviceKey":"cec-1-cec", "methodName":"SendText", "params": ["he
 // This would simulate receiving data on the CEC port of the DM-TX-201-C's HDMI input
 RMC3>devjson:1 {"deviceKey":"cec-1-cec", "methodName":"SimulateReceive", "params": ["hello citizen of Earth\r"]}
 ```
+
+### Mock Mode Console Commands
+
+Mock mode marks a device as mocked for a limited time, for bench testing without the real hardware. The device stays in config as the real device, with its real type; mock mode is turned on and off at runtime and never goes in the config file.
+
+Each mocked device has a lease that ends at an absolute time:
+
+- A lease lasts 8 hours unless a duration is given. No lease lasts more than 72 hours from when `mockon` turned it on; longer durations and extensions are cut down to that ceiling.
+- Leases are saved to `mockLeases.json` in the program's user folder (`/user/program{N}/` on a processor), so a lease still in force survives a restart. Leases that have expired are dropped at startup, before devices activate.
+- Mock mode turns off on its own when the lease ends. If the processor's clock is earlier than when the lease was turned on, or the lease file can't be read, nothing is mocked.
+
+Every mock mode change is logged at Information level as a `[MOCK] {deviceKey}: ...` line. Each line also carries the log properties `Mock` (true), `Key`, `Member`, `Value` and `Source`, so the log file can be filtered to mock activity. Leases restored at startup and leases that expire are logged as warnings, so they also show in the processor's error log.
+
+The commands need Programmer access or higher. Durations take a unit: `30m`, `4h`, `1d` or combinations such as `1h30m`. Device keys aren't case-sensitive. Each command prints its usage when given `?`.
+
+### `mockon:[slot] [deviceKey] [duration (optional)] [note (optional)]`
+
+Puts a device in mock mode. The device must exist (see `devlist`). Running `mockon` on a device that is already mocked starts a new lease.
+
+```sh
+CP4N>mockon:1 display-1 2h bench test, no projector on site
+display-1: mock mode on until 2026-12-21 21:56 UTC (2h from now).
+
+CP4N>mockon:1 display-2 100h
+display-2: mock mode on until 2026-12-24 19:56 UTC (3d from now). 4d 4h was cut down to the 72 h ceiling.
+```
+
+### `mockoff:[slot] [deviceKey]`
+
+Takes a device out of mock mode.
+
+```sh
+CP4N>mockoff:1 display-1
+display-1: mock mode off.
+```
+
+### `mockextend:[slot] [deviceKey] [duration]`
+
+Adds time to a device's lease, from its current end. A lease can't run past 72 hours from when `mockon` turned it on; to keep testing after that, run `mockon` again.
+
+```sh
+CP4N>mockextend:1 display-1 1h30m
+display-1: mock mode extended until 2026-12-21 23:26 UTC (3h 28m from now).
+
+CP4N>mockextend:1 display-2 8h
+display-2: nothing added. Mock mode already ends at its ceiling, 2026-12-24 20:02 UTC, 72 h after mockon. Use mockon to start a new lease.
+```
+
+### `mocklist:[slot]`
+
+Lists the mocked devices, soonest to expire first, with the time each has left.
+
+```sh
+CP4N>mocklist:1
+2 devices in mock mode (default 8 h, ceiling 72 h):
+  Device     Expires               Left    Source   Note
+  display-2  2026-12-21 19:59 UTC  1m      console  expiry test
+  display-1  2026-12-21 23:26 UTC  3h 28m  console  bench test, no projector on site
+```
+
+### `mockclearall:[slot]`
+
+Takes every device out of mock mode.
+
+```sh
+CP4N>mockclearall:1
+Mock mode off for 2 devices.
+```

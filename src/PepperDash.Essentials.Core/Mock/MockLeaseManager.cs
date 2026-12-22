@@ -230,7 +230,10 @@ public sealed class MockLeaseManager : IDisposable
     /// <param name="deviceKey">The device.</param>
     /// <param name="by">How much time to add.</param>
     /// <param name="source">Where the extension came from. The lease keeps the source that turned it on.</param>
-    /// <returns>A copy of the extended lease, or null if the device isn't mocked.</returns>
+    /// <returns>
+    /// A copy of the extended lease, or null if the device isn't mocked. If the lease is already at the
+    /// ceiling it is returned unchanged, and <see cref="LeaseExtended"/> is not raised.
+    /// </returns>
     public MockLease Extend(string deviceKey, TimeSpan by, string source)
     {
         RequireKey(deviceKey);
@@ -241,8 +244,13 @@ public sealed class MockLeaseManager : IDisposable
             if (!_leases.TryGetValue(deviceKey, out var lease) || MockLeaseRules.IsExpired(lease, _utcNow()))
                 return null;
 
+            var before = lease.ExpiresAtUtc;
             MockLeaseRules.Extend(lease, _utcNow(), by, Options);
             copy = lease.Clone();
+
+            // Already at the ceiling: nothing changed, so nothing to save or announce.
+            if (lease.ExpiresAtUtc == before)
+                return copy;
         }
 
         Save();

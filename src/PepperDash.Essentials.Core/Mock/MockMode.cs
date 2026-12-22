@@ -67,7 +67,23 @@ public static class MockMode
 
             manager.Start();
             Leases = manager;
+
+            RegisterConsoleCommands(manager);
         }
+    }
+
+    private static void RegisterConsoleCommands(MockLeaseManager manager)
+    {
+        var console = PepperDash.Core.Abstractions.DebugServiceRegistration.Console;
+        if (console == null)
+        {
+            Debug.LogMessage(LogEventLevel.Warning, "[MOCK] No console registered; the mock console commands are unavailable");
+            return;
+        }
+
+        // Resolves to the device's own key, so a lease is saved with the key as config spells it.
+        var commands = new MockConsoleCommands(manager, key => DeviceManager.GetDeviceForKey(key)?.Key);
+        commands.Register(console);
     }
 
     private static void OnLeaseStarted(object sender, MockLeaseEventArgs e)
