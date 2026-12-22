@@ -72,7 +72,7 @@ public class MockSetCommand
         MockFeedbackMembers.SetTestValue(member, value);
 
         var valueText = member.Kind == MockValueKind.Bool ? ((bool)value ? "true" : "false") : value.ToString();
-        MockLog.Write(found.Key, $"mocking {member.Name} = {valueText} (source: {MockSource.Console})", MockSource.Console, member.Name, value);
+        MockLog.Write(found.Key, $"mocking {member.Name} = {valueText} (source: mockset)", MockSource.Console, member.Name, value);
 
         return $"{found.Key}: {member.Name} = {member.DescribeValue()}";
     }

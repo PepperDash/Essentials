@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using FluentAssertions;
@@ -6,7 +7,11 @@ using PepperDash.Core;
 using PepperDash.Core.Abstractions;
 using PepperDash.Essentials.Core;
 using PepperDash.Essentials.Core.Mock;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 using Xunit;
+using Debug = PepperDash.Core.Debug;
 
 namespace PepperDash.Essentials.Tests.Mock;
 
@@ -14,6 +19,8 @@ namespace PepperDash.Essentials.Tests.Mock;
 /// #1620: setting a mocked device's feedback values by interface member, and clearing them when mock
 /// mode ends. Uses real feedbacks, a real lease manager and devices in <see cref="DeviceManager"/>.
 /// </summary>
+// Serialized with the other tests that replace the global logger to read what it logs.
+[Collection(GlobalRoutingStateCollection.Name)]
 public sealed class MockSetCommandTests : IDisposable
 {
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "pd-mockset-" + Guid.NewGuid().ToString("N"));
@@ -155,6 +162,32 @@ public sealed class MockSetCommandTests : IDisposable
         _display.PowerIsOnFeedback.InTestMode.Should().BeTrue();
         _display.PowerIsOnFeedback.BoolValue.Should().BeTrue();
         seen.Should().Equal(true);
+    }
+
+    [Fact]
+    public void MockSet_LogsTheLineThePlanGives()
+    {
+        var sink = new CaptureSink();
+        Debug.UpdateLoggerConfiguration(new LoggerConfiguration().MinimumLevel.Verbose().Enrich.FromLogContext().WriteTo.Sink(sink));
+        try
+        {
+            _leases.Enable(_display.Key, null, MockSource.Console);
+            _command.MockSet($"{_display.Key} power true");
+        }
+        finally
+        {
+            // A logger with no sinks; Serilog refuses to build the default configuration twice.
+            Debug.UpdateLoggerConfiguration(new LoggerConfiguration().MinimumLevel.Verbose());
+        }
+
+        // The text names the command, as #1620 asks. The Source property is where the change came from.
+        var entry = sink.Events.Should().ContainSingle(e => e.RenderMessage(null).Contains($"{_display.Key}: mocking")).Subject;
+        entry.RenderMessage(null).Should().Be($"[MOCK] {_display.Key}: mocking PowerIsOnFeedback = true (source: mockset)");
+        entry.Level.Should().Be(LogEventLevel.Information);
+        entry.Properties["Source"].Should().Be(new ScalarValue("console"));
+        entry.Properties["Member"].Should().Be(new ScalarValue("PowerIsOnFeedback"));
+        entry.Properties["Value"].Should().Be(new ScalarValue(true));
+        entry.Properties["Mock"].Should().Be(new ScalarValue(true));
     }
 
     [Fact]
@@ -575,6 +608,12 @@ public sealed class MockSetCommandTests : IDisposable
         public Dictionary<uint, StringFeedback> PresetNamesFeedbacks { get; set; } = new();
         public Dictionary<string, BoolFeedback> TallyFeedbacks = new() { ["front"] = new BoolFeedback(() => false) };
         public IReadOnlyDictionary<int, IntFeedback> ReadOnlyLevels { get; } = new Dictionary<int, IntFeedback> { [3] = new IntFeedback(() => 0) };
+    }
+
+    private sealed class CaptureSink : ILogEventSink
+    {
+        public ConcurrentQueue<LogEvent> Events { get; } = new();
+        public void Emit(LogEvent logEvent) => Events.Enqueue(logEvent);
     }
 
     private sealed class BigDevice : IKeyed
