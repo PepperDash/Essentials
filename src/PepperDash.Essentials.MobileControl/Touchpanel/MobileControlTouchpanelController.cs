@@ -300,17 +300,7 @@ namespace PepperDash.Essentials.Touchpanel
 
                     UpdateZoomFeedbacks();
 
-                    if (!x70Panel.ExtenderApplicationControlReservedSigs.HideOpenedApplicationFeedback.BoolValue)
-                    {
-                        x70Panel.ExtenderButtonToolbarReservedSigs.ShowButtonToolbar();
-
-                        x70Panel.ExtenderButtonToolbarReservedSigs.Button2On();
-                    }
-                    else
-                    {
-                        x70Panel.ExtenderButtonToolbarReservedSigs.HideButtonToolbar();
-                        x70Panel.ExtenderButtonToolbarReservedSigs.Button2Off();
-                    }
+                    UpdateButtonToolbarForAppState(x70Panel);
                 };
 
 
@@ -405,6 +395,49 @@ namespace PepperDash.Essentials.Touchpanel
                 x60withZoomApp.ExtenderApplicationControlReservedSigs.Use();
                 x60withZoomApp.ExtenderEthernetReservedSigs.Use();
             }
+        }
+
+        private void InitializeButtonToolbar(TswXX70Base x70Panel)
+        {
+            switch (PanelButtonToolbarPolicy.GetMode(localConfig.PanelButtonToolbar))
+            {
+                case PanelButtonToolbarMode.Default:
+                    this.LogDebug("setting buttons off");
+
+                    x70Panel.ExtenderButtonToolbarReservedSigs.Button1Off();
+                    x70Panel.ExtenderButtonToolbarReservedSigs.Button3Off();
+                    x70Panel.ExtenderButtonToolbarReservedSigs.Button4Off();
+                    x70Panel.ExtenderButtonToolbarReservedSigs.Button5Off();
+                    x70Panel.ExtenderButtonToolbarReservedSigs.Button6Off();
+                    break;
+
+                case PanelButtonToolbarMode.Configured:
+                    UpdateButtonToolbarForAppState(x70Panel);
+                    break;
+            }
+        }
+
+        private void UpdateButtonToolbarForAppState(TswXX70Base x70Panel)
+        {
+            var mode = PanelButtonToolbarPolicy.GetMode(localConfig.PanelButtonToolbar);
+
+            if (mode == PanelButtonToolbarMode.Unmanaged) return;
+
+            var appOpen = !x70Panel.ExtenderApplicationControlReservedSigs.HideOpenedApplicationFeedback.BoolValue;
+            var state = PanelButtonToolbarPolicy.Resolve(localConfig.PanelButtonToolbar, appOpen);
+            var toolbar = x70Panel.ExtenderButtonToolbarReservedSigs;
+
+            if (state.Visible) toolbar.ShowButtonToolbar(); else toolbar.HideButtonToolbar();
+            if (state.Button2) toolbar.Button2On(); else toolbar.Button2Off();
+
+            // The default behavior only drives visibility and button 2 when the application state changes
+            if (mode == PanelButtonToolbarMode.Default) return;
+
+            if (state.Button1) toolbar.Button1On(); else toolbar.Button1Off();
+            if (state.Button3) toolbar.Button3On(); else toolbar.Button3Off();
+            if (state.Button4) toolbar.Button4On(); else toolbar.Button4Off();
+            if (state.Button5) toolbar.Button5On(); else toolbar.Button5Off();
+            if (state.Button6) toolbar.Button6On(); else toolbar.Button6Off();
         }
 
         /// <summary>
@@ -509,13 +542,7 @@ namespace PepperDash.Essentials.Touchpanel
 
                 if (Panel is TswXX70Base x70Panel)
                 {
-                    this.LogDebug("setting buttons off");
-
-                    x70Panel.ExtenderButtonToolbarReservedSigs.Button1Off();
-                    x70Panel.ExtenderButtonToolbarReservedSigs.Button3Off();
-                    x70Panel.ExtenderButtonToolbarReservedSigs.Button4Off();
-                    x70Panel.ExtenderButtonToolbarReservedSigs.Button5Off();
-                    x70Panel.ExtenderButtonToolbarReservedSigs.Button6Off();
+                    InitializeButtonToolbar(x70Panel);
                 }
 
                 SendUrlToPanel();

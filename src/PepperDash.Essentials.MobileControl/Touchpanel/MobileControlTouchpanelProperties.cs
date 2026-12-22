@@ -44,6 +44,14 @@ public class MobileControlTouchpanelProperties : CrestronTouchpanelPropertiesCon
 
 
     /// <summary>
+    /// How Essentials drives the panel's button toolbar (virtual keys) on x70 panels. Optional. If omitted,
+    /// Essentials shows the toolbar with button 2 while an application is open and hides it otherwise.
+    /// </summary>
+    [JsonProperty("panelButtonToolbar", NullValueHandling = NullValueHandling.Ignore)]
+    public PanelButtonToolbarConfig PanelButtonToolbar { get; set; }
+
+
+    /// <summary>
     /// The UI's theme. Defaults to "light". When the UI changes it, Essentials saves the new theme to this config.
     /// </summary>
     [JsonProperty("theme")]
