@@ -350,3 +350,54 @@ Takes every device out of mock mode.
 CP4N>mockclearall:1
 Mock mode off for 2 devices.
 ```
+
+### `mockset:[slot] [deviceKey] [member (optional)] [value (optional)]`
+
+Sets a feedback value on a device in mock mode. Bridges, Mobile Control and the debug app all see the value. It wins over the device's own, even when the device reports a change, until mock mode ends for the device. Then, by `mockoff`, `mockclearall` or the lease expiring, every value set this way returns to the device's live value.
+
+A repeat `mockon` on a mocked device keeps the values set. A program restart keeps the lease but not the values: the device starts with new feedbacks, so set them again.
+
+The member is a feedback the device exposes. `mockset` looks for it in four places, so it works with plugin devices as well as Essentials' own:
+
+1. **Interfaces the device implements,** such as `IHasPowerControlWithFeedback.PowerIsOnFeedback`, including interfaces a plugin defines.
+2. **Public properties and fields on the device's class** that no interface declares, such as a projector plugin's `LampHoursFeedback`.
+3. **Keyed entries in the device's `Feedbacks` collection** that no property exposes, such as per-output feedbacks a plugin keeps in a dictionary. These go by their key.
+4. **Entries of public dictionaries of feedbacks on the device's class** that never reach `Feedbacks`, such as a VISCA camera's preset names. These go by the dictionary's name and the entry's key: `PresetNamesFeedbacks[2]`.
+
+A feedback found in more than one place is listed once, under the first. Name a member in any of these ways (case doesn't matter):
+
+- **Its name:** `PowerIsOnFeedback`
+- **Without "Feedback":** `PowerIsOn`
+- **The name `devfb` shows:** `PowerOnFeedback`
+- **With what declares it:** `IHasPowerControlWithFeedback.PowerIsOnFeedback`, needed only when two members share a name
+- **Short name:** `power`, `volume`, `mute`, `warming` or `cooling`
+
+A feedback only a private member holds can't be reached, and nor can one a plugin creates later (a Cisco codec's camera feedbacks appear only once it learns its cameras) until it exists.
+
+Values:
+
+| Kind | Accepts |
+|---|---|
+| bool | `true`/`false`, `on`/`off`, `yes`/`no`, `1`/`0` |
+| int | a whole number. Volume is 0 to 65535 on most Essentials devices, but some plugins use their own range (a Samsung display takes 0 to 100). |
+| string | any text |
+
+With only a device key, `mockset` lists the device's members, their kinds, current values and what declares each one.
+
+```sh
+CP4N>mockset:1 display-1 power true
+display-1: PowerIsOnFeedback = true (mocked)
+
+CP4N>mockset:1 display-1
+display-1 members (mockset display-1 <member> <value>):
+  CurrentInputFeedback   string  ""                  MockDisplay
+  IsCoolingDownFeedback  bool    false               IWarmingCooling
+  IsWarmingUpFeedback    bool    false               IWarmingCooling
+  MuteFeedback           bool    false               IBasicVolumeWithFeedback
+  PowerIsOnFeedback      bool    true (mocked)       IHasPowerControlWithFeedback
+  VolumeLevelFeedback    int     32768               IBasicVolumeWithFeedback
+  Short names: power = PowerIsOnFeedback, volume = VolumeLevelFeedback, mute = MuteFeedback, warming = IsWarmingUpFeedback, cooling = IsCoolingDownFeedback
+
+CP4N>mockset:1 display-2 power true
+display-2 isn't in mock mode. Turn it on first with: mockon display-2
+```

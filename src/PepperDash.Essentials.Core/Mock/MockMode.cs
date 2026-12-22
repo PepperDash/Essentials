@@ -56,6 +56,7 @@ public static class MockMode
             manager.LeaseStarted += OnLeaseStarted;
             manager.LeaseExtended += OnLeaseExtended;
             manager.LeaseEnded += OnLeaseEnded;
+            manager.LeaseEnded += ClearMockedValues;
             manager.FileError += OnFileError;
             manager.HandlerError += OnHandlerError;
 
@@ -84,6 +85,8 @@ public static class MockMode
         // Resolves to the device's own key, so a lease is saved with the key as config spells it.
         var commands = new MockConsoleCommands(manager, key => DeviceManager.GetDeviceForKey(key)?.Key);
         commands.Register(console);
+
+        new MockSetCommand(manager, DeviceManager.GetDeviceForKey).Register(console);
     }
 
     private static void OnLeaseStarted(object sender, MockLeaseEventArgs e)
@@ -122,6 +125,23 @@ public static class MockMode
         Debug.LogMessage(LogEventLevel.Error, e.Exception,
             "[MOCK] Error handling {eventName:l} for {deviceKey:l}: {error:l}. Other handlers still ran.",
             e.EventName, e.DeviceKey ?? "(no device)", e.Exception?.Message ?? "(no message)");
+    }
+
+    /// <summary>
+    /// Returns every mocked value on the device to its live value when its lease ends, so a test value
+    /// can never outlive mock mode.
+    /// </summary>
+    internal static void ClearMockedValues(object sender, MockLeaseEventArgs e)
+    {
+        var device = DeviceManager.GetDeviceForKey(e.DeviceKey);
+        if (device == null)
+            return;
+
+        var cleared = MockFeedbackMembers.ClearTestValues(device, (member, ex) =>
+            MockLog.Warning(e.DeviceKey, $"{member} left mock mode but its live value couldn't be read: {ex.Message}", e.Source ?? MockSource.Lease, member));
+
+        if (cleared.Count > 0)
+            MockLog.Write(e.DeviceKey, $"mocked values cleared: {string.Join(", ", cleared)}", e.Source ?? MockSource.Lease);
     }
 
     private static void OnFileError(object sender, MockLeaseFileErrorEventArgs e)
