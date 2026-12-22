@@ -82,6 +82,50 @@ room/UI-client slot it's joining:
 Each connected client is tracked as a `UiClient`; disconnecting removes its subscriptions from
 every messenger it was subscribed to.
 
+#### Touchpanel app control
+
+The UI can open, hide and close the panel's application, and read whether it's open, on x60, x70
+(including TSW-570 and TS models) and 1080 panels. Zoom Room call status and ending a call aren't
+available on 1080 panels, which don't expose them.
+
+#### Touchpanel button toolbar (virtual keys)
+
+On x70 and 1080 panels, the optional `panelButtonToolbar` property on the touchpanel device sets how
+Essentials drives the button toolbar as the panel switches between an application, such as Zoom Room
+Controls, and the panel's own UI. Other panel families aren't affected.
+
+**Default.** Omit `panelButtonToolbar`. On x70 panels, Essentials shows the toolbar and turns button 2
+on while an application is open, hides the toolbar and turns button 2 off when it's hidden, and turns
+buttons 1 and 3-6 off each time the panel comes online. 1080 panels are left alone. Set
+`"overridePanelSettings": true` to give a 1080 panel the x70 behavior.
+
+**Leave the panel alone.** Essentials sends no button toolbar signals, even if states are also configured:
+
+```json
+"panelButtonToolbar": { "overridePanelSettings": false }
+```
+
+**Choose the states.** Configure `appOpen`, `appHidden`, or both:
+
+```json
+"panelButtonToolbar": {
+  "appOpen": { "visible": true, "button2": true },
+  "appHidden": { "visible": true, "button1": true }
+}
+```
+
+Each state accepts `visible` and `button1` through `button6`. A setting you leave out uses its default:
+
+| Setting | `appOpen` | `appHidden` |
+|---|---|---|
+| `visible` | `true` | `false` |
+| `button2` | `true` | `false` |
+| `button1`, `button3`-`button6` | `false` | `false` |
+
+Once either state is configured, Essentials sends the toolbar visibility and all six buttons on every
+application switch and when the panel comes online. To keep a button on across both states, set it in
+both.
+
 #### A fixed URL for a browser-only client
 
 For a client that only ever runs in a browser (for example a technician's bookmarked page), add an
