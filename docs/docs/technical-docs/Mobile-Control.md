@@ -88,6 +88,15 @@ The UI can open, hide and close the panel's application, and read whether it's o
 (including TSW-570 and TS models) and 1080 panels. Zoom Room call status and ending a call aren't
 available on 1080 panels, which don't expose them.
 
+#### Touchpanel setup screen
+
+The UI can send `/device/{touchpanelKey}/enterSetup` to open the panel's own setup screen. It takes no
+content. The device's full status includes `enterSetupSupported`; use it to enable the control, because
+every touchpanel device reports the `ITswSetupControl` interface whether or not its panel can do this.
+
+Setup is supported on x50, x60, x70 and 1080 panels and the DGE-1000. It isn't supported on xPanel, the
+Crestron app or the UC engine, where the request is logged and ignored.
+
 #### Touchpanel button toolbar (virtual keys)
 
 On x70 and 1080 panels, the optional `panelButtonToolbar` property on the touchpanel device sets how
