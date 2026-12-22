@@ -27,7 +27,7 @@ namespace PepperDash.Essentials.Touchpanel
     /// Mobile Control touchpanel controller that provides app control, Zoom integration, 
     /// and mobile control functionality for Crestron touchpanels.
     /// </summary>
-    public class MobileControlTouchpanelController : TouchpanelBase, IHasFeedback, ITswAppControl, ITswZoomControl, IDeviceInfoProvider, IMobileControlCrestronTouchpanelController, ITheme, ICommunicationMonitor
+    public class MobileControlTouchpanelController : TouchpanelBase, IHasFeedback, ITswAppControl, ITswZoomControl, ITswSetupControl, IDeviceInfoProvider, IMobileControlCrestronTouchpanelController, ITheme, ICommunicationMonitor
     {
         private readonly MobileControlTouchpanelProperties localConfig;
         private IMobileControlRoomMessenger _bridge;
@@ -75,6 +75,12 @@ namespace PepperDash.Essentials.Touchpanel
         // x70 panels have their toolbar managed unless configured otherwise; 1080 panels are left alone
         private PanelButtonToolbarMode ToolbarMode =>
             PanelButtonToolbarPolicy.GetMode(localConfig.PanelButtonToolbar, Panel is TswXX70Base);
+
+        // Null when the panel has no way to open its setup screen
+        private Action _enterSetup;
+
+        /// <inheritdoc />
+        public bool EnterSetupSupported => _enterSetup != null;
 
         private string _appUrl;
 
@@ -315,6 +321,8 @@ namespace PepperDash.Essentials.Touchpanel
 
         private void RegisterForExtenders()
         {
+            RegisterSystemExtender();
+
             if (Panel is TswXX70Base || Panel is TsxBase)
             {
                 RegisterAppControlExtender();
@@ -407,6 +415,55 @@ namespace PepperDash.Essentials.Touchpanel
                 x60withZoomApp.ExtenderApplicationControlReservedSigs.Use();
                 x60withZoomApp.ExtenderEthernetReservedSigs.Use();
             }
+        }
+
+        /// <summary>
+        /// Finds the panel's system extender, which opens the setup screen. Each family has its own type.
+        /// </summary>
+        private void RegisterSystemExtender()
+        {
+            try
+            {
+                switch (Panel)
+                {
+                    case TswXX70Base x70:
+                        x70.ExtenderSystemReservedSigs.Use();
+                        _enterSetup = x70.ExtenderSystemReservedSigs.EnterSetup;
+                        break;
+
+                    case TsxBase tsx:
+                        tsx.ExtenderSystemReservedSigs.Use();
+                        _enterSetup = tsx.ExtenderSystemReservedSigs.EnterSetup;
+                        break;
+
+                    case Dge100 dge:
+                        dge.ExtenderSystemReservedSigs.Use();
+                        _enterSetup = dge.ExtenderSystemReservedSigs.EnterSetup;
+                        break;
+
+                    // x50 and x60. TouchpanelBase has already called Use() on this extender
+                    case TswFt5ButtonSystem tsw:
+                        _enterSetup = tsw.ExtenderSystemReservedSigs.EnterSetup;
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                this.LogWarning("Entering panel setup is unavailable: {message}", ex.Message);
+                this.LogDebug(ex, "Stack Trace: ");
+            }
+        }
+
+        /// <inheritdoc />
+        public void EnterSetup()
+        {
+            if (_enterSetup == null)
+            {
+                this.LogWarning("This panel does not support entering setup");
+                return;
+            }
+
+            _enterSetup();
         }
 
         private void RegisterAppControlExtender()
@@ -525,6 +582,9 @@ namespace PepperDash.Essentials.Touchpanel
             }
 
             mc.AddDeviceMessenger(themeMessenger);
+
+            // Added for every panel, so the UI can read whether setup is supported
+            mc.AddDeviceMessenger(new ITswSetupControlMessenger($"setupControlMessenger-{Key}", $"/device/{Key}", this));
 
             return base.CustomActivate();
         }
