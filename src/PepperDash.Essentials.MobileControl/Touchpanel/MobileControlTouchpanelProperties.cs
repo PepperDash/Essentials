@@ -44,8 +44,9 @@ public class MobileControlTouchpanelProperties : CrestronTouchpanelPropertiesCon
 
 
     /// <summary>
-    /// How Essentials drives the panel's button toolbar (virtual keys) on x70 panels. Optional. If omitted,
-    /// Essentials shows the toolbar with button 2 while an application is open and hides it otherwise.
+    /// How Essentials drives the panel's button toolbar (virtual keys) on x70 and 1080 panels. Optional.
+    /// If omitted, x70 panels show the toolbar with button 2 while an application is open and hide it
+    /// otherwise, and 1080 panels are left alone.
     /// </summary>
     [JsonProperty("panelButtonToolbar", NullValueHandling = NullValueHandling.Ignore)]
     public PanelButtonToolbarConfig PanelButtonToolbar { get; set; }

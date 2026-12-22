@@ -82,15 +82,22 @@ room/UI-client slot it's joining:
 Each connected client is tracked as a `UiClient`; disconnecting removes its subscriptions from
 every messenger it was subscribed to.
 
+#### Touchpanel app control
+
+The UI can open, hide and close the panel's application, and read whether it's open, on x60, x70
+(including TSW-570 and TS models) and 1080 panels. Zoom Room call status and ending a call aren't
+available on 1080 panels, which don't expose them.
+
 #### Touchpanel button toolbar (virtual keys)
 
-On x70 panels, Essentials drives the button toolbar as the panel switches between an application,
-such as Zoom Room Controls, and the panel's own UI. The optional `panelButtonToolbar` property on the
-touchpanel device changes that. Other panel families aren't affected.
+On x70 and 1080 panels, the optional `panelButtonToolbar` property on the touchpanel device sets how
+Essentials drives the button toolbar as the panel switches between an application, such as Zoom Room
+Controls, and the panel's own UI. Other panel families aren't affected.
 
-**Default.** Omit `panelButtonToolbar`. Essentials shows the toolbar and turns button 2 on while an
-application is open, hides the toolbar and turns button 2 off when it's hidden, and turns buttons 1
-and 3-6 off each time the panel comes online.
+**Default.** Omit `panelButtonToolbar`. On x70 panels, Essentials shows the toolbar and turns button 2
+on while an application is open, hides the toolbar and turns button 2 off when it's hidden, and turns
+buttons 1 and 3-6 off each time the panel comes online. 1080 panels are left alone. Set
+`"overridePanelSettings": true` to give a 1080 panel the x70 behavior.
 
 **Leave the panel alone.** Essentials sends no button toolbar signals, even if states are also configured:
 

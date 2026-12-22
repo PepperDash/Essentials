@@ -56,6 +56,26 @@ namespace PepperDash.Essentials.Touchpanel
 
         private const string CacheBusterParamName = "cb";
 
+        // The 1080 (TsxBase) extenders derive from the x70 ones, so both families share these types.
+        // The model-specific x70 subclasses return the same objects as TswXX70Base does.
+        private Tswxx70ApplicationControlReservedSigs AppControl => Panel switch
+        {
+            TswXX70Base x70 => x70.ExtenderApplicationControlReservedSigs,
+            TsxBase tsx => tsx.ExtenderApplicationControlReservedSigs,
+            _ => null
+        };
+
+        private Tswxx70ButtonToolbarReservedSigs ButtonToolbar => Panel switch
+        {
+            TswXX70Base x70 => x70.ExtenderButtonToolbarReservedSigs,
+            TsxBase tsx => tsx.ExtenderButtonToolbarReservedSigs,
+            _ => null
+        };
+
+        // x70 panels have their toolbar managed unless configured otherwise; 1080 panels are left alone
+        private PanelButtonToolbarMode ToolbarMode =>
+            PanelButtonToolbarPolicy.GetMode(localConfig.PanelButtonToolbar, Panel is TswXX70Base);
+
         private string _appUrl;
 
         /// <summary>
@@ -195,10 +215,12 @@ namespace PepperDash.Essentials.Touchpanel
                     return !tsX60.ExtenderApplicationControlReservedSigs.HideOpenApplicationFeedback.BoolValue;
                 }
 
-                if (Panel is TswX70Base tsX70)
+                var appControl = AppControl;
+
+                if (appControl != null)
                 {
-                    Debug.LogMessage(Serilog.Events.LogEventLevel.Verbose, this, $"x70 sending {tsX70.ExtenderApplicationControlReservedSigs.HideOpenedApplicationFeedback.BoolValue}");
-                    return !tsX70.ExtenderApplicationControlReservedSigs.HideOpenedApplicationFeedback.BoolValue;
+                    Debug.LogMessage(Serilog.Events.LogEventLevel.Verbose, this, $"sending {appControl.HideOpenedApplicationFeedback.BoolValue}");
+                    return !appControl.HideOpenedApplicationFeedback.BoolValue;
                 }
 
                 return false;
@@ -211,7 +233,7 @@ namespace PepperDash.Essentials.Touchpanel
                     return tsX60.ExtenderZoomRoomAppReservedSigs.ZoomRoomIncomingCallFeedback.BoolValue;
                 }
 
-                if (Panel is TswX70Base tsX70)
+                if (Panel is TswXX70Base tsX70)
                 {
                     return tsX70.ExtenderZoomRoomAppReservedSigs.ZoomRoomIncomingCallFeedback.BoolValue;
                 }
@@ -226,7 +248,7 @@ namespace PepperDash.Essentials.Touchpanel
                     return tsX60.ExtenderZoomRoomAppReservedSigs.ZoomRoomActiveFeedback.BoolValue;
                 }
 
-                if (Panel is TswX70Base tsX70)
+                if (Panel is TswXX70Base tsX70)
                 {
                     return tsX70.ExtenderZoomRoomAppReservedSigs.ZoomRoomActiveFeedback.BoolValue;
                 }
@@ -239,9 +261,10 @@ namespace PepperDash.Essentials.Touchpanel
                 AppUrlFeedback, QrCodeUrlFeedback, McServerUrlFeedback, UserCodeFeedback, CustomLogoUrlLightBkgndFeedback, CustomLogoUrlDarkBkgndFeedback
             };
 
-            ZoomFeedbacks = new FeedbackCollection<Feedback> {
-                AppOpenFeedback, _zoomInCallFeedback, _zoomIncomingCallFeedback
-            };
+            // 1080 panels have no Zoom Room app extender, so there's no call state to report
+            ZoomFeedbacks = Panel is TsxBase
+                ? new FeedbackCollection<Feedback> { AppOpenFeedback }
+                : new FeedbackCollection<Feedback> { AppOpenFeedback, _zoomInCallFeedback, _zoomIncomingCallFeedback };
 
             RegisterForExtenders();
 
@@ -292,18 +315,14 @@ namespace PepperDash.Essentials.Touchpanel
 
         private void RegisterForExtenders()
         {
+            if (Panel is TswXX70Base || Panel is TsxBase)
+            {
+                RegisterAppControlExtender();
+                RegisterButtonToolbarExtender();
+            }
+
             if (Panel is TswXX70Base x70Panel)
             {
-                x70Panel.ExtenderApplicationControlReservedSigs.DeviceExtenderSigChange += (e, a) =>
-                {
-                    this.LogVerbose("X70 App Control Device Extender args: {event}:{sig}:{type}:{boolValue}:{ushortValue}:{stringValue}", a.Event, a.Sig, a.Sig.Type, a.Sig.BoolValue, a.Sig.UShortValue, a.Sig.StringValue);
-
-                    UpdateZoomFeedbacks();
-
-                    UpdateButtonToolbarForAppState(x70Panel);
-                };
-
-
                 x70Panel.ExtenderZoomRoomAppReservedSigs.DeviceExtenderSigChange += (e, a) =>
                 {
                     this.LogVerbose("X70 Zoom Room App Device Extender args: {event}:{sig}:{type}:{boolValue}:{ushortValue}:{stringValue}", a.Event, a.Sig, a.Sig.Type, a.Sig.BoolValue, a.Sig.UShortValue, a.Sig.StringValue);
@@ -336,15 +355,8 @@ namespace PepperDash.Essentials.Touchpanel
                     handler(this, new DeviceInfoEventArgs(DeviceInfo));
                 };
 
-                x70Panel.ExtenderButtonToolbarReservedSigs.DeviceExtenderSigChange += (o, a) =>
-                {
-                    this.LogVerbose("X70 Button Toolbar Device Extender args: {event}:{sig}:{name}:{type}:{boolValue}:{ushortValue}:{stringValue}", a.Event, a.Sig, a.Sig.Name, a.Sig.Type, a.Sig.BoolValue, a.Sig.UShortValue, a.Sig.StringValue);
-                };
-
-                x70Panel.ExtenderApplicationControlReservedSigs.Use();
                 x70Panel.ExtenderZoomRoomAppReservedSigs.Use();
                 x70Panel.ExtenderEthernetReservedSigs.Use();
-                x70Panel.ExtenderButtonToolbarReservedSigs.Use();
 
                 return;
             }
@@ -397,35 +409,69 @@ namespace PepperDash.Essentials.Touchpanel
             }
         }
 
-        private void InitializeButtonToolbar(TswXX70Base x70Panel)
+        private void RegisterAppControlExtender()
         {
-            switch (PanelButtonToolbarPolicy.GetMode(localConfig.PanelButtonToolbar))
+            var appControl = AppControl;
+
+            appControl.DeviceExtenderSigChange += (e, a) =>
+            {
+                this.LogVerbose("App Control Device Extender args: {event}:{sig}:{type}:{boolValue}:{ushortValue}:{stringValue}", a.Event, a.Sig, a.Sig.Type, a.Sig.BoolValue, a.Sig.UShortValue, a.Sig.StringValue);
+
+                UpdateZoomFeedbacks();
+                UpdateButtonToolbarForAppState();
+            };
+
+            appControl.Use();
+        }
+
+        private void RegisterButtonToolbarExtender()
+        {
+            // An unmanaged 1080 toolbar isn't registered at all
+            if (Panel is TsxBase && ToolbarMode == PanelButtonToolbarMode.Unmanaged) return;
+
+            var toolbar = ButtonToolbar;
+
+            toolbar.DeviceExtenderSigChange += (o, a) =>
+            {
+                this.LogVerbose("Button Toolbar Device Extender args: {event}:{sig}:{name}:{type}:{boolValue}:{ushortValue}:{stringValue}", a.Event, a.Sig, a.Sig.Name, a.Sig.Type, a.Sig.BoolValue, a.Sig.UShortValue, a.Sig.StringValue);
+            };
+
+            toolbar.Use();
+        }
+
+        private void InitializeButtonToolbar()
+        {
+            if (!(Panel is TswXX70Base) && !(Panel is TsxBase)) return;
+
+            switch (ToolbarMode)
             {
                 case PanelButtonToolbarMode.Default:
                     this.LogDebug("setting buttons off");
 
-                    x70Panel.ExtenderButtonToolbarReservedSigs.Button1Off();
-                    x70Panel.ExtenderButtonToolbarReservedSigs.Button3Off();
-                    x70Panel.ExtenderButtonToolbarReservedSigs.Button4Off();
-                    x70Panel.ExtenderButtonToolbarReservedSigs.Button5Off();
-                    x70Panel.ExtenderButtonToolbarReservedSigs.Button6Off();
+                    var toolbar = ButtonToolbar;
+
+                    toolbar.Button1Off();
+                    toolbar.Button3Off();
+                    toolbar.Button4Off();
+                    toolbar.Button5Off();
+                    toolbar.Button6Off();
                     break;
 
                 case PanelButtonToolbarMode.Configured:
-                    UpdateButtonToolbarForAppState(x70Panel);
+                    UpdateButtonToolbarForAppState();
                     break;
             }
         }
 
-        private void UpdateButtonToolbarForAppState(TswXX70Base x70Panel)
+        private void UpdateButtonToolbarForAppState()
         {
-            var mode = PanelButtonToolbarPolicy.GetMode(localConfig.PanelButtonToolbar);
+            var mode = ToolbarMode;
 
             if (mode == PanelButtonToolbarMode.Unmanaged) return;
 
-            var appOpen = !x70Panel.ExtenderApplicationControlReservedSigs.HideOpenedApplicationFeedback.BoolValue;
+            var appOpen = !AppControl.HideOpenedApplicationFeedback.BoolValue;
             var state = PanelButtonToolbarPolicy.Resolve(localConfig.PanelButtonToolbar, appOpen);
-            var toolbar = x70Panel.ExtenderButtonToolbarReservedSigs;
+            var toolbar = ButtonToolbar;
 
             if (state.Visible) toolbar.ShowButtonToolbar(); else toolbar.HideButtonToolbar();
             if (state.Button2) toolbar.Button2On(); else toolbar.Button2Off();
@@ -465,15 +511,19 @@ namespace PepperDash.Essentials.Touchpanel
                 return base.CustomActivate();
             }
 
-            if (!(Panel is TswXX70Base) && !(Panel is TswX60WithZoomRoomAppReservedSigs))
-            {
-                mc.AddDeviceMessenger(themeMessenger);
+            var hasZoomRoomApp = Panel is TswXX70Base || Panel is TswX60WithZoomRoomAppReservedSigs;
 
-                return base.CustomActivate();
+            if (hasZoomRoomApp || Panel is TsxBase)
+            {
+                mc.AddDeviceMessenger(appMessenger);
             }
 
-            mc.AddDeviceMessenger(appMessenger);
-            mc.AddDeviceMessenger(zoomMessenger);
+            // Not added for 1080 panels, which would report a call state they can't read
+            if (hasZoomRoomApp)
+            {
+                mc.AddDeviceMessenger(zoomMessenger);
+            }
+
             mc.AddDeviceMessenger(themeMessenger);
 
             return base.CustomActivate();
@@ -540,10 +590,7 @@ namespace PepperDash.Essentials.Touchpanel
                 Panel.StringInput[5].StringValue = CustomLogoUrlLightBkgndFeedback.StringValue;
                 Panel.StringInput[6].StringValue = CustomLogoUrlDarkBkgndFeedback.StringValue;
 
-                if (Panel is TswXX70Base x70Panel)
-                {
-                    InitializeButtonToolbar(x70Panel);
-                }
+                InitializeButtonToolbar();
 
                 SendUrlToPanel();
             }
@@ -806,9 +853,11 @@ namespace PepperDash.Essentials.Touchpanel
         /// </summary>
         public virtual void HideOpenApp()
         {
-            if (Panel is TswX70Base x70Panel)
+            var appControl = AppControl;
+
+            if (appControl != null)
             {
-                x70Panel.ExtenderApplicationControlReservedSigs.HideOpenedApplication();
+                appControl.HideOpenedApplication();
                 return;
             }
 
@@ -824,9 +873,11 @@ namespace PepperDash.Essentials.Touchpanel
         /// </summary>
         public virtual void OpenApp()
         {
-            if (Panel is TswX70Base x70Panel)
+            var appControl = AppControl;
+
+            if (appControl != null)
             {
-                x70Panel.ExtenderApplicationControlReservedSigs.OpenApplication();
+                appControl.OpenApplication();
                 return;
             }
 
@@ -842,9 +893,11 @@ namespace PepperDash.Essentials.Touchpanel
         /// </summary>
         public virtual void CloseOpenApp()
         {
-            if (Panel is TswX70Base x70Panel)
+            var appControl = AppControl;
+
+            if (appControl != null)
             {
-                x70Panel.ExtenderApplicationControlReservedSigs.CloseOpenedApplication();
+                appControl.CloseOpenedApplication();
                 return;
             }
 
@@ -860,7 +913,13 @@ namespace PepperDash.Essentials.Touchpanel
         /// </summary>
         public void EndZoomCall()
         {
-            if (Panel is TswX70Base x70Panel)
+            if (Panel is TsxBase)
+            {
+                this.LogInformation("Ending a Zoom call isn't supported on this panel");
+                return;
+            }
+
+            if (Panel is TswXX70Base x70Panel)
             {
                 x70Panel.ExtenderZoomRoomAppReservedSigs.ZoomRoomEndCall();
                 return;

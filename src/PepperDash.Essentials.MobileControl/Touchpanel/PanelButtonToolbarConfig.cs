@@ -3,14 +3,15 @@ using Newtonsoft.Json;
 namespace PepperDash.Essentials.Touchpanel;
 
 /// <summary>
-/// Controls how Essentials drives the panel's button toolbar (virtual keys). Applies only to x70
-/// (TswXX70Base) panels. This is separate from <c>buttonToolbarTimeoutInS</c>, which Essentials doesn't read.
+/// Controls how Essentials drives the panel's button toolbar (virtual keys). Applies to x70
+/// (TswXX70Base) and 1080 (TsxBase) panels. This is separate from <c>buttonToolbarTimeoutInS</c>, which Essentials doesn't read.
 /// </summary>
 public class PanelButtonToolbarConfig
 {
     /// <summary>
-    /// Whether to override the panel's own button toolbar settings. Defaults to true. When false, no
-    /// button toolbar signals are sent to the panel.
+    /// Whether to override the panel's own button toolbar settings. When false, no button toolbar
+    /// signals are sent to the panel. When omitted, x70 panels are overridden and 1080 panels are
+    /// overridden only if a state is configured.
     /// </summary>
     [JsonProperty("overridePanelSettings", NullValueHandling = NullValueHandling.Ignore)]
     public bool? OverridePanelSettings { get; set; }

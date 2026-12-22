@@ -11,23 +11,29 @@ public class PanelButtonToolbarTests
         JsonConvert.DeserializeObject<PanelButtonToolbarConfig>(json)!;
 
     [Fact]
-    public void OmittedConfig_UsesDefaultMode_AndIsNotWrittenBack()
+    public void OmittedConfig_IsNotWrittenBack()
     {
         var properties = JsonConvert.DeserializeObject<MobileControlTouchpanelProperties>("{}")!;
 
-        PanelButtonToolbarPolicy.GetMode(properties.PanelButtonToolbar).Should().Be(PanelButtonToolbarMode.Default);
+        properties.PanelButtonToolbar.Should().BeNull();
         JsonConvert.SerializeObject(properties).Should().NotContain("panelButtonToolbar");
     }
 
     [Theory]
-    [InlineData("{}", PanelButtonToolbarMode.Default)]
-    [InlineData("{\"overridePanelSettings\":true}", PanelButtonToolbarMode.Default)]
-    [InlineData("{\"overridePanelSettings\":false}", PanelButtonToolbarMode.Unmanaged)]
-    [InlineData("{\"overridePanelSettings\":false,\"appOpen\":{\"button1\":true}}", PanelButtonToolbarMode.Unmanaged)]
-    [InlineData("{\"appHidden\":{\"visible\":true}}", PanelButtonToolbarMode.Configured)]
-    public void GetMode_ReflectsConfig(string json, PanelButtonToolbarMode expected)
+    // config, mode on x70 (managed by default), mode on 1080 (left alone by default)
+    [InlineData(null, PanelButtonToolbarMode.Default, PanelButtonToolbarMode.Unmanaged)]
+    [InlineData("{}", PanelButtonToolbarMode.Default, PanelButtonToolbarMode.Unmanaged)]
+    [InlineData("{\"overridePanelSettings\":true}", PanelButtonToolbarMode.Default, PanelButtonToolbarMode.Default)]
+    [InlineData("{\"overridePanelSettings\":false}", PanelButtonToolbarMode.Unmanaged, PanelButtonToolbarMode.Unmanaged)]
+    [InlineData("{\"overridePanelSettings\":false,\"appOpen\":{\"button1\":true}}", PanelButtonToolbarMode.Unmanaged, PanelButtonToolbarMode.Unmanaged)]
+    [InlineData("{\"appOpen\":{\"button1\":true}}", PanelButtonToolbarMode.Configured, PanelButtonToolbarMode.Configured)]
+    [InlineData("{\"appHidden\":{\"visible\":true}}", PanelButtonToolbarMode.Configured, PanelButtonToolbarMode.Configured)]
+    public void GetMode_ReflectsConfigAndPanelFamily(string? json, PanelButtonToolbarMode x70, PanelButtonToolbarMode tsx80)
     {
-        PanelButtonToolbarPolicy.GetMode(Parse(json)).Should().Be(expected);
+        var config = json == null ? null : Parse(json);
+
+        PanelButtonToolbarPolicy.GetMode(config, true).Should().Be(x70);
+        PanelButtonToolbarPolicy.GetMode(config, false).Should().Be(tsx80);
     }
 
     [Fact]

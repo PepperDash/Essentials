@@ -5,7 +5,7 @@ namespace PepperDash.Essentials.Touchpanel;
 /// </summary>
 public enum PanelButtonToolbarMode
 {
-    /// <summary>No states are configured, so Essentials' built-in behavior applies.</summary>
+    /// <summary>No states are configured and Essentials' built-in behavior applies.</summary>
     Default,
 
     /// <summary>Essentials sends no button toolbar signals.</summary>
@@ -29,13 +29,19 @@ public static class PanelButtonToolbarPolicy
     /// <summary>
     /// Gets the behavior the configuration asks for.
     /// </summary>
-    public static PanelButtonToolbarMode GetMode(PanelButtonToolbarConfig config)
+    /// <param name="config">The panel's toolbar configuration, or null if it has none.</param>
+    /// <param name="managedByDefault">
+    /// Whether this panel family's toolbar is managed when the configuration doesn't say.
+    /// </param>
+    public static PanelButtonToolbarMode GetMode(PanelButtonToolbarConfig config, bool managedByDefault)
     {
         if (config?.OverridePanelSettings == false) return PanelButtonToolbarMode.Unmanaged;
 
-        return config?.AppOpen == null && config?.AppHidden == null
+        if (config?.AppOpen != null || config?.AppHidden != null) return PanelButtonToolbarMode.Configured;
+
+        return config?.OverridePanelSettings ?? managedByDefault
             ? PanelButtonToolbarMode.Default
-            : PanelButtonToolbarMode.Configured;
+            : PanelButtonToolbarMode.Unmanaged;
     }
 
     /// <summary>
