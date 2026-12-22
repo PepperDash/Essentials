@@ -44,7 +44,9 @@ namespace PepperDash.Essentials.Core.DeviceTypeInterfaces
 
         /// <summary>
         /// Tell the store who is using the room. It looks them up and raises
-        /// <see cref="UserPresetLoaded"/> either way.
+        /// <see cref="UserPresetLoaded"/> either way — and, in a store that also implements
+        /// <see cref="IHasUserPreferences"/>, <see cref="IHasUserPreferences.UserPreferencesLoaded"/>
+        /// after it.
         /// </summary>
         /// <param name="username">The person's identifier in the profile database.</param>
         void UserLoggedIn(string username);
