@@ -106,7 +106,7 @@ public static class MockMode
     }
 
     private static void OnLeaseExtended(object sender, MockLeaseEventArgs e) =>
-        MockLog.Write(e.DeviceKey, $"mock mode extended until {MockLeaseRules.FormatExpiry(e.Lease.ExpiresAtUtc, DateTime.UtcNow)}", e.Lease.Source);
+        MockLog.Write(e.DeviceKey, $"mock mode extended until {MockLeaseRules.FormatExpiry(e.Lease.ExpiresAtUtc, DateTime.UtcNow)}", e.Source);
 
     private static void OnLeaseEnded(object sender, MockLeaseEventArgs e)
     {
@@ -114,9 +114,9 @@ public static class MockMode
         var expired = e.EndReason == MockLeaseEndReason.Expired || e.EndReason == MockLeaseEndReason.ClockWentBackwards;
 
         if (expired)
-            MockLog.Warning(e.DeviceKey, text, MockSource.Lease);
+            MockLog.Warning(e.DeviceKey, text, e.Source ?? MockSource.Lease);
         else
-            MockLog.Write(e.DeviceKey, text, MockSource.Lease);
+            MockLog.Write(e.DeviceKey, text, e.Source ?? MockSource.Lease);
     }
 
     private static void OnHandlerError(object sender, MockLeaseHandlerErrorEventArgs e)
@@ -138,10 +138,10 @@ public static class MockMode
             return;
 
         var cleared = MockFeedbackMembers.ClearTestValues(device, (member, ex) =>
-            MockLog.Warning(e.DeviceKey, $"{member} left mock mode but its live value couldn't be read: {ex.Message}", MockSource.Lease, member));
+            MockLog.Warning(e.DeviceKey, $"{member} left mock mode but its live value couldn't be read: {ex.Message}", e.Source ?? MockSource.Lease, member));
 
         if (cleared.Count > 0)
-            MockLog.Write(e.DeviceKey, $"mocked values cleared: {string.Join(", ", cleared)}", MockSource.Lease);
+            MockLog.Write(e.DeviceKey, $"mocked values cleared: {string.Join(", ", cleared)}", e.Source ?? MockSource.Lease);
     }
 
     private static void OnFileError(object sender, MockLeaseFileErrorEventArgs e)

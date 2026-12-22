@@ -282,7 +282,7 @@ public sealed class MockSetCommandTests : IDisposable
         _command.MockSet($"{_display.Key} power true");
         _command.MockSet($"{_display.Key} volume 100");
 
-        _leases.Disable(_display.Key);
+        _leases.Disable(_display.Key, MockSource.Console);
 
         _display.PowerIsOnFeedback.InTestMode.Should().BeFalse();
         _display.PowerIsOnFeedback.BoolValue.Should().BeFalse("the live value is off");
@@ -383,7 +383,7 @@ public sealed class MockSetCommandTests : IDisposable
         device.OutputSync[2].BoolValue.Should().BeTrue();
         device.OutputSync[1].BoolValue.Should().BeFalse();
 
-        _leases.Disable(device.Key);
+        _leases.Disable(device.Key, MockSource.Console);
 
         device.OutputSync[2].InTestMode.Should().BeFalse();
         device.LampHoursFeedback.InTestMode.Should().BeFalse();
@@ -449,7 +449,7 @@ public sealed class MockSetCommandTests : IDisposable
         camera.PresetNamesFeedbacks[2].StringValue.Should().Be("Lectern wide");
         camera.PresetNamesFeedbacks[1].StringValue.Should().Be("Preset 1");
 
-        _leases.Disable(camera.Key);
+        _leases.Disable(camera.Key, MockSource.Console);
 
         camera.PresetNamesFeedbacks[2].InTestMode.Should().BeFalse();
         camera.PresetNamesFeedbacks[2].StringValue.Should().Be("Preset 2");
