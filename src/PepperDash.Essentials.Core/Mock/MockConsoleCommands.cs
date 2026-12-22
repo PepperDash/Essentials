@@ -105,7 +105,7 @@ public class MockConsoleCommands
             return Usage("mockoff <deviceKey>", "Takes a device out of mock mode.");
 
         var deviceKey = ResolveLeaseKey(parts[0]);
-        return _leases.Disable(deviceKey)
+        return _leases.Disable(deviceKey, MockSource.Console)
             ? $"{deviceKey}: mock mode off."
             : $"{parts[0]} isn't in mock mode.";
     }
@@ -126,7 +126,7 @@ public class MockConsoleCommands
         if (!_leases.TryGetLease(deviceKey, out var before) || !_leases.IsMocked(deviceKey))
             return $"{parts[0]} isn't in mock mode. Use mockon to turn it on.";
 
-        var after = _leases.Extend(deviceKey, by);
+        var after = _leases.Extend(deviceKey, by, MockSource.Console);
         if (after == null)
             return $"{parts[0]} isn't in mock mode. Use mockon to turn it on.";
 
@@ -184,7 +184,7 @@ public class MockConsoleCommands
     /// <summary><c>mockclearall</c></summary>
     public string MockClearAll(string args)
     {
-        var count = _leases.ClearAll();
+        var count = _leases.ClearAll(MockSource.Console);
         return count == 0
             ? "No devices were in mock mode."
             : $"Mock mode off for {count} {(count == 1 ? "device" : "devices")}.";

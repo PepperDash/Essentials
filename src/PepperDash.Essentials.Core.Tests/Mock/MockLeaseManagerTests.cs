@@ -156,8 +156,8 @@ public sealed class MockLeaseManagerTests : IDisposable
         using var manager = CreateManager();
         manager.Enable("display-1", TimeSpan.FromHours(8), "console");
 
-        manager.Extend("display-1", TimeSpan.FromHours(4))!.ExpiresAtUtc.Should().Be(_now.AddHours(12));
-        manager.Extend("display-1", TimeSpan.FromDays(10))!.ExpiresAtUtc.Should().Be(_now.AddHours(72));
+        manager.Extend("display-1", TimeSpan.FromHours(4), "console")!.ExpiresAtUtc.Should().Be(_now.AddHours(12));
+        manager.Extend("display-1", TimeSpan.FromDays(10), "console")!.ExpiresAtUtc.Should().Be(_now.AddHours(72));
     }
 
     [Fact]
@@ -165,7 +165,7 @@ public sealed class MockLeaseManagerTests : IDisposable
     {
         using var manager = CreateManager();
 
-        manager.Extend("display-1", TimeSpan.FromHours(4)).Should().BeNull();
+        manager.Extend("display-1", TimeSpan.FromHours(4), "console").Should().BeNull();
     }
 
     [Fact]
@@ -178,14 +178,40 @@ public sealed class MockLeaseManagerTests : IDisposable
         var ended = new List<MockLeaseEventArgs>();
         manager.LeaseEnded += (_, e) => ended.Add(e);
 
-        manager.Disable("display-1").Should().BeTrue();
-        manager.Disable("display-1").Should().BeFalse();
-        manager.ClearAll().Should().Be(2);
+        manager.Disable("display-1", "console").Should().BeTrue();
+        manager.Disable("display-1", "console").Should().BeFalse();
+        manager.ClearAll("console").Should().Be(2);
 
         manager.Snapshot().Should().BeEmpty();
         ended.Should().HaveCount(3);
         ended[0].EndReason.Should().Be(MockLeaseEndReason.TurnedOff);
         ended[1].EndReason.Should().Be(MockLeaseEndReason.ClearedAll);
+    }
+
+    [Fact]
+    public void Events_NameWhereEachChangeCameFrom_NotWhereTheLeaseDid()
+    {
+        using var manager = CreateManager();
+        var changes = new List<string>();
+        manager.LeaseStarted += (_, e) => changes.Add($"started {e.DeviceKey} {e.Source}");
+        manager.LeaseExtended += (_, e) => changes.Add($"extended {e.DeviceKey} {e.Source}");
+        manager.LeaseEnded += (_, e) => changes.Add($"ended {e.DeviceKey} {e.Source ?? "(itself)"}");
+
+        manager.Enable("display-1", null, "webapi");
+        manager.Extend("display-1", TimeSpan.FromHours(1), "console");
+        manager.TryGetLease("display-1", out var lease);
+        manager.Disable("display-1", "console");
+        manager.Enable("display-2", null, "webapi");
+        manager.ClearAll("console");
+        manager.Enable("display-3", TimeSpan.FromHours(1), "webapi");
+        _now = _now.AddHours(1);
+        manager.CheckExpiry();
+
+        lease!.Source.Should().Be("webapi", "the lease keeps the source that turned it on");
+        changes.Should().Equal(
+            "started display-1 webapi", "extended display-1 console", "ended display-1 console",
+            "started display-2 webapi", "ended display-2 console",
+            "started display-3 webapi", "ended display-3 (itself)");
     }
 
     [Fact]
@@ -196,7 +222,7 @@ public sealed class MockLeaseManagerTests : IDisposable
         using var manager = CreateManager();
         manager.Load();
 
-        manager.ClearAll();
+        manager.ClearAll("console");
 
         File.ReadAllText(FilePath).Trim().Should().Be("{}");
     }
@@ -261,7 +287,7 @@ public sealed class MockLeaseManagerTests : IDisposable
         manager.LeaseEnded += (_, _) => throw new InvalidOperationException("cleanup failed");
         manager.HandlerError += (_, _) => throw new InvalidOperationException("logging failed");
 
-        var act = () => manager.Disable("display-1");
+        var act = () => manager.Disable("display-1", "console");
 
         act.Should().NotThrow();
         manager.IsMocked("display-1").Should().BeFalse();

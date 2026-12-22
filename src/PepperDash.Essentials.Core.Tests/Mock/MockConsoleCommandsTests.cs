@@ -259,6 +259,22 @@ public sealed class MockConsoleCommandsTests : IDisposable
     // ---- mockclearall ----
 
     [Fact]
+    public void EveryChange_NamesTheConsoleAsItsSource_WhoeverTurnedMockModeOn()
+    {
+        var changes = new List<string>();
+        _leases.LeaseExtended += (_, e) => changes.Add($"extended {e.DeviceKey} {e.Source}");
+        _leases.LeaseEnded += (_, e) => changes.Add($"ended {e.DeviceKey} {e.Source}");
+        _leases.Enable("display-1", null, MockSource.WebApi);
+        _leases.Enable("Codec-1", null, MockSource.WebApi);
+
+        _commands.MockExtend("display-1 1h");
+        _commands.MockOff("display-1");
+        _commands.MockClearAll("");
+
+        changes.Should().Equal("extended display-1 console", "ended display-1 console", "ended Codec-1 console");
+    }
+
+    [Fact]
     public void MockClearAll_EndsEveryLease()
     {
         _commands.MockOn("display-1");
