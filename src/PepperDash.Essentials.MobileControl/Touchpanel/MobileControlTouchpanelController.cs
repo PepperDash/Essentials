@@ -1143,7 +1143,7 @@ namespace PepperDash.Essentials.Touchpanel
         /// </summary>
         public MobileControlTouchpanelControllerFactory()
         {
-            TypeNames = new List<string>() { "mccrestronapp", "mctsw550", "mctsw750", "mctsw1050", "mctsw560", "mctsw760", "mctsw1060", "mctsw570", "mctsw770", "mcts770", "mctsw1070", "mcts1070", "mctsw1080", "mcts1080", "mcxpanel", "mcdge1000", "mcucengineflexteams" };
+            TypeNames = new List<string>() { "mccrestronapp", "mctsw550", "mctsw750", "mctsw1050", "mctsw560", "mctsw760", "mctsw1060", "mctsw570", "mctsw770", "mcts770", "mctsw770gv", "mcts770gv", "mctsw1070", "mcts1070", "mctsw1070gv", "mcts1070gv", "mctsw1080", "mcts1080", "mctsw1080gv", "mcts1080gv", "mcxpanel", "mcdge1000", "mcucengineflexteams" };
             MinimumEssentialsFrameworkVersion = "2.0.0";
 
             factories = new Dictionary<string, Func<uint, CrestronControlSystem, string, BasicTriListWithSmartObject>>
@@ -1165,11 +1165,17 @@ namespace PepperDash.Essentials.Touchpanel
                 {"tsw1060", (id, controlSystem, projectName) => new Tsw1060(id, controlSystem)},
                 {"tsw570", (id, controlSystem, projectName) => new Tsw570(id, controlSystem)},
                 {"tsw770", (id, controlSystem, projectName) => new Tsw770(id, controlSystem)},
+                {"tsw770gv", (id, controlSystem, projectName) => new Tsw770GV(id, controlSystem)},
                 {"ts770", (id, controlSystem, projectName) => new Ts770(id, controlSystem)},
+                {"ts770gv", (id, controlSystem, projectName) => new Ts770GV(id, controlSystem)},
                 {"tsw1070", (id, controlSystem, projectName) => new Tsw1070(id, controlSystem)},
+                {"tsw1070gv", (id, controlSystem, projectName) => new Tsw1070GV(id, controlSystem)},
                 {"ts1070", (id, controlSystem, projectName) => new Ts1070(id, controlSystem)},
+                {"ts1070gv", (id, controlSystem, projectName) => new Ts1070GV(id, controlSystem)},
                 {"tsw1080", (id, controlSystem, projectName) => new Tsw1080(id, controlSystem)},
+                {"tsw1080gv", (id, controlSystem, projectName) => new Tsw1080GV(id, controlSystem)},
                 {"ts1080", (id, controlSystem, projectName) => new Ts1080(id, controlSystem)},
+                {"ts1080gv", (id, controlSystem, projectName) => new Ts1080GV(id, controlSystem)},
                 {"dge1000", (id, controlSystem, projectName) => new Dge1000(id, controlSystem)},
                 {"ucengineflexteams", (id, controlSystem, projectName) => new UcEngineFlexTeams(id, controlSystem)}
             };
