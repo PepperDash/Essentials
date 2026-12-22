@@ -14,8 +14,9 @@ namespace PepperDash.Essentials.Core.Mock;
 public class MockLeaseEventArgs : EventArgs
 {
     /// <summary>Creates the event args.</summary>
-    public MockLeaseEventArgs(string deviceKey, MockLease lease, MockLeaseEndReason? endReason = null, bool restored = false)
+    public MockLeaseEventArgs(string deviceKey, MockLease lease, string source, MockLeaseEndReason? endReason = null, bool restored = false)
     {
+        Source = source;
         DeviceKey = deviceKey;
         Lease = lease;
         EndReason = endReason;
@@ -30,6 +31,12 @@ public class MockLeaseEventArgs : EventArgs
 
     /// <summary>A copy of the lease. For an ended lease, the lease as it was.</summary>
     public MockLease Lease { get; }
+
+    /// <summary>
+    /// Where this change came from, such as <c>console</c>; it can differ from the lease's own source,
+    /// which is where mock mode was turned on. Null when the lease ended by itself, such as on expiry.
+    /// </summary>
+    public string Source { get; }
 
     /// <summary>Why the lease ended. Null when it started or was extended.</summary>
     public MockLeaseEndReason? EndReason { get; }
@@ -175,7 +182,7 @@ public sealed class MockLeaseManager : IDisposable
             Save();
 
         foreach (var pair in Snapshot())
-            Raise(LeaseStarted, nameof(LeaseStarted), new MockLeaseEventArgs(pair.Key, pair.Value, restored: true));
+            Raise(LeaseStarted, nameof(LeaseStarted), new MockLeaseEventArgs(pair.Key, pair.Value, pair.Value.Source, restored: true));
 
         return result;
     }
@@ -213,15 +220,18 @@ public sealed class MockLeaseManager : IDisposable
 
         Save();
         Reschedule();
-        Raise(LeaseStarted, nameof(LeaseStarted), new MockLeaseEventArgs(deviceKey, lease.Clone()));
+        Raise(LeaseStarted, nameof(LeaseStarted), new MockLeaseEventArgs(deviceKey, lease.Clone(), source));
         return lease.Clone();
     }
 
     /// <summary>
     /// Extends a device's lease. The ceiling, measured from when the lease was turned on, still applies.
     /// </summary>
+    /// <param name="deviceKey">The device.</param>
+    /// <param name="by">How much time to add.</param>
+    /// <param name="source">Where the extension came from. The lease keeps the source that turned it on.</param>
     /// <returns>A copy of the extended lease, or null if the device isn't mocked.</returns>
-    public MockLease Extend(string deviceKey, TimeSpan by)
+    public MockLease Extend(string deviceKey, TimeSpan by, string source)
     {
         RequireKey(deviceKey);
         MockLease copy;
@@ -237,24 +247,27 @@ public sealed class MockLeaseManager : IDisposable
 
         Save();
         Reschedule();
-        Raise(LeaseExtended, nameof(LeaseExtended), new MockLeaseEventArgs(deviceKey, copy));
+        Raise(LeaseExtended, nameof(LeaseExtended), new MockLeaseEventArgs(deviceKey, copy, source));
         return copy;
     }
 
     /// <summary>Turns mock mode off for a device.</summary>
+    /// <param name="deviceKey">The device.</param>
+    /// <param name="source">Where the change came from.</param>
     /// <returns>True if the device was mocked.</returns>
-    public bool Disable(string deviceKey) => End(new[] { deviceKey }, MockLeaseEndReason.TurnedOff) > 0;
+    public bool Disable(string deviceKey, string source) => End(new[] { deviceKey }, MockLeaseEndReason.TurnedOff, source) > 0;
 
     /// <summary>Turns mock mode off for every device.</summary>
+    /// <param name="source">Where the change came from.</param>
     /// <returns>How many leases were cleared.</returns>
-    public int ClearAll()
+    public int ClearAll(string source)
     {
         string[] keys;
         lock (_lock)
             keys = _leases.Keys.ToArray();
 
         // Saved even when empty, so a file that couldn't be read is replaced.
-        var count = End(keys, MockLeaseEndReason.ClearedAll);
+        var count = End(keys, MockLeaseEndReason.ClearedAll, source);
         if (count == 0)
             Save();
         return count;
@@ -318,7 +331,7 @@ public sealed class MockLeaseManager : IDisposable
 
         var count = 0;
         foreach (var group in ended.GroupBy(e => e.Value))
-            count += End(group.Select(e => e.Key), group.Key);
+            count += End(group.Select(e => e.Key), group.Key, source: null);
         return count;
     }
 
@@ -333,7 +346,7 @@ public sealed class MockLeaseManager : IDisposable
         }
     }
 
-    private int End(IEnumerable<string> keys, MockLeaseEndReason reason)
+    private int End(IEnumerable<string> keys, MockLeaseEndReason reason, string source)
     {
         var ended = new List<MockLeaseEventArgs>();
 
@@ -344,7 +357,7 @@ public sealed class MockLeaseManager : IDisposable
                 if (string.IsNullOrEmpty(key) || !_leases.TryGetValue(key, out var lease))
                     continue;
                 _leases.Remove(key);
-                ended.Add(new MockLeaseEventArgs(key, lease.Clone(), reason));
+                ended.Add(new MockLeaseEventArgs(key, lease.Clone(), source, reason));
             }
             UpdateActive();
         }
