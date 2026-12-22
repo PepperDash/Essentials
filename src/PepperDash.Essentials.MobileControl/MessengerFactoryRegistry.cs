@@ -439,13 +439,6 @@ namespace PepperDash.Essentials
                         $"{d.Key}-shutdownPromptTimer-{ck}", mp, (IShutdownPromptTimer)d)
                 ),
 
-                // ── Level controls ────────────────────────────────────────────────────────
-                new MessengerFactoryEntry(
-                    typeof(ILevelControls),
-                    (d, mp, ck) => new ILevelControlsMessenger(
-                        $"{d.Key}-levelControls-{ck}", mp, (ILevelControls)d)
-                ),
-
                 // ── Essentials Room ─────────────────────────────────────────────────────────
                 new MessengerFactoryEntry(
                     typeof(IEssentialsRoom),
