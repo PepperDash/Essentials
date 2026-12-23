@@ -29,14 +29,14 @@ internal sealed class FakeSink : IIotSink
     /// <summary>Delivers a message as if it arrived on a subscribed topic.</summary>
     public void Receive(string topic, string payload) => MessageReceived?.Invoke(this, new IotInboundMessage(topic, payload));
 
-    /// <summary>Delivers a message on one of the device-push shadow topics, e.g. <c>update/delta</c>.</summary>
+    /// <summary>Delivers a message on one of the native-device shadow topics, e.g. <c>update/delta</c>.</summary>
     public void ReceiveShadow(string suffix, object payload) =>
-        Receive($"$aws/things/{ThingName}/shadow/name/device-push/{suffix}",
+        Receive($"$aws/things/{ThingName}/shadow/name/native-device/{suffix}",
             payload as string ?? Newtonsoft.Json.JsonConvert.SerializeObject(payload));
 
-    /// <summary>Publishes to the device-push get topic.</summary>
+    /// <summary>Publishes to the native-device get topic.</summary>
     public IReadOnlyList<Published> Gets =>
-        Sent.Where(p => p.Topic == $"$aws/things/{ThingName}/shadow/name/device-push/get").ToList();
+        Sent.Where(p => p.Topic == $"$aws/things/{ThingName}/shadow/name/native-device/get").ToList();
 
     /// <summary>Parses without turning ISO strings into dates, so tests see the payload as sent.</summary>
     private static JObject Parse(string payload) => payload.Length == 0
@@ -50,7 +50,7 @@ internal sealed class FakeSink : IIotSink
     }
 
     public IReadOnlyList<Published> ShadowUpdates =>
-        Sent.Where(p => p.Topic == $"$aws/things/{ThingName}/shadow/name/device-push/update").ToList();
+        Sent.Where(p => p.Topic == $"$aws/things/{ThingName}/shadow/name/native-device/update").ToList();
 
     /// <summary><c>state.reported</c> of the only shadow update sent.</summary>
     public JObject SingleReported => (JObject)ShadowUpdates.Should().ContainSingle().Subject.Payload["state"]!["reported"]!;
@@ -126,7 +126,7 @@ internal sealed class ReadingStateFeature : IotStateFeature<ReadingState>
     public Func<ReadingState>? Override { get; set; }
 
     public ReadingStateFeature(EssentialsDevice device, string featureKey = FeatureName, string sectionKey = "readings")
-        : base(featureKey, IotShadow.DevicePush, sectionKey, device)
+        : base(featureKey, IotShadow.NativeDevice, sectionKey, device)
     {
         _device = (ITestReading)device;
     }
@@ -214,7 +214,7 @@ internal sealed class LevelDesiredFeature : IotDesiredFeature<LevelEntry>
 
     public List<LevelEntry> Received { get; } = new();
 
-    public LevelDesiredFeature(EssentialsDevice device) : base(FeatureName, IotShadow.DevicePush, "levels", device)
+    public LevelDesiredFeature(EssentialsDevice device) : base(FeatureName, IotShadow.NativeDevice, "levels", device)
     {
         _device = (ITestLevel)device;
     }
@@ -239,11 +239,11 @@ internal static class IotTest
 {
     public static readonly IotFeatureFactoryEntry LevelEntry =
         new(typeof(ITestLevel), LevelDesiredFeature.FeatureName, d => new LevelDesiredFeature(d),
-            shadow: IotShadow.DevicePush, sectionKey: "levels");
+            shadow: IotShadow.NativeDevice, sectionKey: "levels");
 
     public static readonly IotFeatureFactoryEntry ReadingEntry =
         new(typeof(ITestReading), ReadingStateFeature.FeatureName, d => new ReadingStateFeature(d),
-            shadow: IotShadow.DevicePush, sectionKey: "readings");
+            shadow: IotShadow.NativeDevice, sectionKey: "readings");
 
     public static readonly IotFeatureFactoryEntry ButtonEntry =
         new(typeof(ITestButton), ButtonEventFeature.FeatureName, d => new ButtonEventFeature(d));
@@ -252,7 +252,7 @@ internal static class IotTest
 
     /// <summary>
     /// A device's config entry. <paramref name="iot"/> is ignored: devices have no IoT setting of their own; what is
-    /// reported is set only in the iotpush config's <c>features</c>.
+    /// reported is set only in the iotnative config's <c>features</c>.
     /// </summary>
     public static DeviceConfig Config(string key, object? iot) => new()
     {
@@ -263,10 +263,10 @@ internal static class IotTest
     };
 
     /// <summary>
-    /// An iotpush config that switches on <paramref name="features"/>; each device-level one lists
+    /// An iotnative config that switches on <paramref name="features"/>; each device-level one lists
     /// <paramref name="devices"/>.
     /// </summary>
-    public static IotPushConfig Features(IEnumerable<string> features, IEnumerable<string> devices) => new()
+    public static IotNativeConfig Features(IEnumerable<string> features, IEnumerable<string> devices) => new()
     {
         Features = features.ToDictionary(f => f, f => new IotFeatureSettings { Devices = devices.ToList() }),
     };
@@ -282,13 +282,13 @@ internal static class IotTest
         IEnumerable<IotFeatureFactoryEntry>? entries = null,
         TimeSpan? coalesceWindow = null,
         IEnumerable<string>? features = null,
-        IotPushConfig? config = null)
+        IotNativeConfig? config = null)
     {
         var keys = configs.Select(c => c.Key).ToList();
         var registry = (entries ?? new[] { ReadingEntry, ButtonEntry }).ToList();
         if (config == null)
         {
-            config = new IotPushConfig();
+            config = new IotNativeConfig();
             config.Features = (features ?? registry.Select(e => e.FeatureKey)).Distinct().ToDictionary(
                 f => f,
                 f => new IotFeatureSettings

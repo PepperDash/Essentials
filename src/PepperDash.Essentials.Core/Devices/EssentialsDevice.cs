@@ -109,7 +109,7 @@ public abstract class EssentialsDevice : Device
     protected virtual void CreateIotFeatures()
     {
         var controller = DeviceManager.AllDevices
-            .OfType<IIotPushController>()
+            .OfType<IIotNativeController>()
             .FirstOrDefault();
 
         controller?.AddFeaturesForDevice(this);

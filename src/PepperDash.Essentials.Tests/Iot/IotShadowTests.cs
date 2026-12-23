@@ -12,9 +12,9 @@ public class IotShadowTests
     private const string Thing = "test-ggv2-company-device";
 
     [Fact]
-    public void TheFixedListHoldsOnlyDevicePush()
+    public void TheFixedListHoldsOnlyNativeDevice()
     {
-        IotShadow.All.Select(s => s.Name).Should().Equal("device-push");
+        IotShadow.All.Select(s => s.Name).Should().Equal("native-device");
     }
 
     [Fact]
@@ -27,7 +27,7 @@ public class IotShadowTests
     [Fact]
     public void NoPublicTypeInTheIotAssemblyTakesAShadowTopicOrRawJson()
     {
-        var publicTypes = typeof(IotPushDevice).Assembly.GetExportedTypes();
+        var publicTypes = typeof(IotNativeDevice).Assembly.GetExportedTypes();
 
         var parameters = publicTypes
             .SelectMany(t => t.GetMethods().Cast<System.Reflection.MethodBase>().Concat(t.GetConstructors()))
@@ -52,8 +52,8 @@ public class IotShadowTests
     [InlineData(6, "get/rejected")]
     public void ShadowTopics_AreBuiltFromTheList(int which, string suffix)
     {
-        IotTopics.Shadow(Thing, IotShadow.DevicePush, (IotShadowTopic)which)
-            .Should().Be($"$aws/things/{Thing}/shadow/name/device-push/{suffix}");
+        IotTopics.Shadow(Thing, IotShadow.NativeDevice, (IotShadowTopic)which)
+            .Should().Be($"$aws/things/{Thing}/shadow/name/native-device/{suffix}");
     }
 
     [Fact]
@@ -65,22 +65,22 @@ public class IotShadowTests
     }
 
     [Theory]
-    [InlineData("$aws/things/" + Thing + "/shadow/name/device-push/update", true)]
-    [InlineData("$aws/things/" + Thing + "/shadow/name/device-push/get", true)]
-    [InlineData("device-push/v1/" + Thing + "/evt/button/pressed", true)]
+    [InlineData("$aws/things/" + Thing + "/shadow/name/native-device/update", true)]
+    [InlineData("$aws/things/" + Thing + "/shadow/name/native-device/get", true)]
+    [InlineData("native-device/v1/" + Thing + "/evt/button/pressed", true)]
     [InlineData("$aws/things/" + Thing + "/shadow/name/other/update", false)]
     [InlineData("$aws/things/" + Thing + "/shadow/update", false)]
-    [InlineData("$aws/things/" + Thing + "/shadow/name/device-push/update/delta", false)]
-    [InlineData("$aws/things/other-thing/shadow/name/device-push/update", false)]
-    [InlineData("device-push/v1/" + Thing + "/evt/unregistered/pressed", false)]
-    [InlineData("device-push/v1/" + Thing + "/evt/button/Pressed", false)]
-    [InlineData("device-push/v1/" + Thing + "/evt/button/pressed/extra", false)]
-    [InlineData("device-push/v1/" + Thing + "/cmd/button/press", false)]
-    [InlineData("device-push/v1/" + Thing + "/cmd/button/press/accepted", true)]
-    [InlineData("device-push/v1/" + Thing + "/cmd/button/press/rejected", true)]
-    [InlineData("device-push/v1/" + Thing + "/cmd/button/press/other", false)]
-    [InlineData("device-push/v1/" + Thing + "/cmd/unregistered/press/accepted", false)]
-    [InlineData("device-push/v1/" + Thing + "/cmd/button/+/accepted", false)]
+    [InlineData("$aws/things/" + Thing + "/shadow/name/native-device/update/delta", false)]
+    [InlineData("$aws/things/other-thing/shadow/name/native-device/update", false)]
+    [InlineData("native-device/v1/" + Thing + "/evt/unregistered/pressed", false)]
+    [InlineData("native-device/v1/" + Thing + "/evt/button/Pressed", false)]
+    [InlineData("native-device/v1/" + Thing + "/evt/button/pressed/extra", false)]
+    [InlineData("native-device/v1/" + Thing + "/cmd/button/press", false)]
+    [InlineData("native-device/v1/" + Thing + "/cmd/button/press/accepted", true)]
+    [InlineData("native-device/v1/" + Thing + "/cmd/button/press/rejected", true)]
+    [InlineData("native-device/v1/" + Thing + "/cmd/button/press/other", false)]
+    [InlineData("native-device/v1/" + Thing + "/cmd/unregistered/press/accepted", false)]
+    [InlineData("native-device/v1/" + Thing + "/cmd/button/+/accepted", false)]
     [InlineData("anything/else", false)]
     public void OnlyTheFrameworksOwnTopicsMayBePublished(string topic, bool allowed)
     {
@@ -88,15 +88,15 @@ public class IotShadowTests
     }
 
     [Theory]
-    [InlineData("$aws/things/" + Thing + "/shadow/name/device-push/update/delta", true)]
-    [InlineData("device-push/v1/" + Thing + "/cmd/button/press", true)]
-    [InlineData("device-push/v1/" + Thing + "/cmd/button/+", false)]
-    [InlineData("device-push/v1/" + Thing + "/cmd/button/#", false)]
-    [InlineData("device-push/v1/" + Thing + "/cmd/#", false)]
-    [InlineData("device-push/v1/" + Thing + "/cmd/unregistered/press", false)]
-    [InlineData("device-push/v1/" + Thing + "/cmd/button/press/accepted", false)]
-    [InlineData("device-push/v1/" + Thing + "/evt/button/pressed", false)]
-    [InlineData("device-push/v1/other-thing/cmd/button/press", false)]
+    [InlineData("$aws/things/" + Thing + "/shadow/name/native-device/update/delta", true)]
+    [InlineData("native-device/v1/" + Thing + "/cmd/button/press", true)]
+    [InlineData("native-device/v1/" + Thing + "/cmd/button/+", false)]
+    [InlineData("native-device/v1/" + Thing + "/cmd/button/#", false)]
+    [InlineData("native-device/v1/" + Thing + "/cmd/#", false)]
+    [InlineData("native-device/v1/" + Thing + "/cmd/unregistered/press", false)]
+    [InlineData("native-device/v1/" + Thing + "/cmd/button/press/accepted", false)]
+    [InlineData("native-device/v1/" + Thing + "/evt/button/pressed", false)]
+    [InlineData("native-device/v1/other-thing/cmd/button/press", false)]
     [InlineData("$aws/things/" + Thing + "/shadow/name/other/update/delta", false)]
     public void OnlyTheFrameworksOwnTopicsMayBeSubscribed(string topic, bool allowed)
     {
@@ -106,9 +106,9 @@ public class IotShadowTests
     [Fact]
     public void CommandTopics_AreBuiltFromTheFeatureAndCommand()
     {
-        IotTopics.Command(Thing, "help", "respond").Should().Be($"device-push/v1/{Thing}/cmd/help/respond");
-        IotTopics.CommandReply(Thing, "help", "respond", true).Should().Be($"device-push/v1/{Thing}/cmd/help/respond/accepted");
-        IotTopics.CommandReply(Thing, "help", "respond", false).Should().Be($"device-push/v1/{Thing}/cmd/help/respond/rejected");
+        IotTopics.Command(Thing, "help", "respond").Should().Be($"native-device/v1/{Thing}/cmd/help/respond");
+        IotTopics.CommandReply(Thing, "help", "respond", true).Should().Be($"native-device/v1/{Thing}/cmd/help/respond/accepted");
+        IotTopics.CommandReply(Thing, "help", "respond", false).Should().Be($"native-device/v1/{Thing}/cmd/help/respond/rejected");
     }
 
     [Fact]
@@ -117,10 +117,10 @@ public class IotShadowTests
         var sink = new FakeSink { ThingName = Thing, IsConnected = true };
         var guard = new IotTopicGuard(sink, new LogOwner(), new[] { "button" });
 
-        guard.Publish($"$aws/things/{Thing}/shadow/name/device-push/update", "{}", 1);
+        guard.Publish($"$aws/things/{Thing}/shadow/name/native-device/update", "{}", 1);
         guard.Publish($"$aws/things/{Thing}/shadow/name/not-on-the-list/update", "{}", 1);
-        guard.Publish($"device-push/v1/{Thing}/evt/other/pressed", "{}", 1);
+        guard.Publish($"native-device/v1/{Thing}/evt/other/pressed", "{}", 1);
 
-        sink.Sent.Select(p => p.Topic).Should().Equal($"$aws/things/{Thing}/shadow/name/device-push/update");
+        sink.Sent.Select(p => p.Topic).Should().Equal($"$aws/things/{Thing}/shadow/name/native-device/update");
     }
 }

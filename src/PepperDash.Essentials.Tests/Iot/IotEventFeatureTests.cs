@@ -6,7 +6,7 @@ using Xunit;
 namespace PepperDash.Essentials.Tests.Iot;
 
 /// <summary>
-/// Events go once to device-push/v1/{thing}/evt/{feature}/{event} in the spec envelope at QoS 1; invalid data and
+/// Events go once to native-device/v1/{thing}/evt/{feature}/{event} in the spec envelope at QoS 1; invalid data and
 /// events raised while disconnected are not sent.
 /// </summary>
 public class IotEventFeatureTests
@@ -29,7 +29,7 @@ public class IotEventFeatureTests
         device.Press("help");
 
         var sent = sink.Sent.Should().ContainSingle().Subject;
-        sent.Topic.Should().Be("device-push/v1/test-ggv2-company-device/evt/button/pressed");
+        sent.Topic.Should().Be("native-device/v1/test-ggv2-company-device/evt/button/pressed");
         sent.Qos.Should().Be(1);
         sent.Payload["type"]!.Value<string>().Should().Be("button.pressed");
         sent.Payload["schemaVersion"]!.Value<string>().Should().Be("1.0");

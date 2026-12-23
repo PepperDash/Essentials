@@ -96,8 +96,8 @@ internal sealed class HelpUser
 /// Command feature <c>help</c>, both directions, for any device with <see cref="IHasHelpRequests"/>:
 /// <list type="bullet">
 /// <item>Out: each request the device's <see cref="HelpRequestChannel.Requested"/> raises is sent once as
-/// <c>help.requested</c> on <c>device-push/v1/{thing}/evt/help/requested</c>.</item>
-/// <item>In: a <c>help.respond</c> command on <c>device-push/v1/{thing}/cmd/help/respond</c> is checked and handed to the
+/// <c>help.requested</c> on <c>native-device/v1/{thing}/evt/help/requested</c>.</item>
+/// <item>In: a <c>help.respond</c> command on <c>native-device/v1/{thing}/cmd/help/respond</c> is checked and handed to the
 /// device with <see cref="HelpRequestChannel.ReceiveResponse"/>, which raises
 /// <see cref="HelpRequestChannel.ResponseReceived"/>; the processor answers <c>accepted</c>.</item>
 /// </list>

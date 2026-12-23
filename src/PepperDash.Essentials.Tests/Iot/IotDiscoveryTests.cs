@@ -348,11 +348,11 @@ public class IotDiscoveryStatusTests : IDisposable
 {
     private readonly FakeBroker _broker = new();
     private readonly FakeDiscovery _discovery = new();
-    private readonly List<IotPushDevice> _devices = new();
+    private readonly List<IotNativeDevice> _devices = new();
 
-    private IotPushDevice Make()
+    private IotNativeDevice Make()
     {
-        var device = new IotPushDevice("iot", "AWS IoT", ViaDiscovery(), () => null!, _broker.Create,
+        var device = new IotNativeDevice("iot", "AWS IoT", ViaDiscovery(), () => null!, _broker.Create,
             (d, t) => Task.CompletedTask, new Secrets(rootCa: CaPem).Read, _discovery);
         _devices.Add(device);
         return device;

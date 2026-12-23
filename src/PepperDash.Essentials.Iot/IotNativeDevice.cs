@@ -11,7 +11,7 @@ using PdCore = PepperDash.Core.Abstractions;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// The <c>iotpush</c> device: the program's one connection to AWS IoT, as the processor's thing, straight to AWS IoT
+/// The <c>iotnative</c> device: the program's one connection to AWS IoT, as the processor's thing, straight to AWS IoT
 /// Core (<c>direct</c>) or through the site Greengrass core, found with Greengrass discovery (<c>discovery</c>) or at a
 /// fixed address with a CA file (<c>core</c>, for a processor without internet access, or the bench). MQTT 3.1.1,
 /// TLS 1.2 with the device certificate, client ID = thing name, QoS 1, reconnects with backoff. Devices are reported
@@ -30,7 +30,7 @@ namespace PepperDash.Essentials.Iot;
 [ConfigSnippet(@"{
     ""key"": ""iot"",
     ""name"": ""AWS IoT"",
-    ""type"": ""iotpush"",
+    ""type"": ""iotnative"",
     ""group"": ""iot"",
     ""properties"": {
         ""enabled"": true,
@@ -43,7 +43,7 @@ namespace PepperDash.Essentials.Iot;
         ""endpoint"": ""<prefix>-ats.iot.<region>.amazonaws.com""
     }
 }")]
-public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
+public class IotNativeDevice : EssentialsDevice, IIotNativeController, IIotSink
 {
     private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(5);
 
@@ -52,7 +52,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     private readonly Func<string, string> _readSecret;
     private readonly Func<string> _fileFolder;
     private readonly bool _enabled;
-    private readonly IotPushConfig _config;
+    private readonly IotNativeConfig _config;
     private volatile bool _programStopping;
 
     /// <summary>
@@ -93,7 +93,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     /// <param name="key">Device key.</param>
     /// <param name="name">Device name.</param>
     /// <param name="config">Device properties.</param>
-    public IotPushDevice(string key, string name, IotPushConfig config)
+    public IotNativeDevice(string key, string name, IotNativeConfig config)
         : this(key, name, config, () => Global.FilePathPrefix, null, null, IotCredentials.ReadFromSecureStore)
     {
     }
@@ -101,10 +101,10 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     /// <summary>
     /// For tests: a stand-in MQTT client, delay, secret store and discovery.
     /// </summary>
-    internal IotPushDevice(
+    internal IotNativeDevice(
         string key,
         string name,
-        IotPushConfig config,
+        IotNativeConfig config,
         Func<string> fileFolder,
         Func<IIotMqttClient> createClient,
         Func<TimeSpan, CancellationToken, Task> delay,
@@ -114,7 +114,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
     {
         _readSecret = readSecret ?? throw new ArgumentNullException(nameof(readSecret));
         _fileFolder = fileFolder ?? (() => null);
-        config ??= new IotPushConfig();
+        config ??= new IotNativeConfig();
         _enabled = config.Enabled;
         Enabled = _enabled;
         _config = config;
@@ -204,7 +204,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
 
         if (!_connection.Start(credentials))
         {
-            problems = new[] { "the iotpush config cannot be used; the problems are in the log" };
+            problems = new[] { "the iotnative config cannot be used; the problems are in the log" };
             return false;
         }
 
@@ -246,7 +246,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
         var counters = _features.Counters;
 
         // A config that holds a certificate or key shows none of its values: one of them may be the key.
-        const string hidden = "not shown: the iotpush config holds a certificate or key (see the log)";
+        const string hidden = "not shown: the iotnative config holds a certificate or key (see the log)";
         var holdsCredentials = _config.HoldsCredentials;
 
         return $"IoT status ({Key}){nl}"
@@ -280,7 +280,7 @@ public class IotPushDevice : EssentialsDevice, IIotPushController, IIotSink
         var endpoint = _connection.Endpoint;
         if (endpoint != null) return $"{endpoint.Host}:{endpoint.Port}";
 
-        if (_config.Validate().Count > 0) return "not set: the iotpush config cannot be used (see the log)";
+        if (_config.Validate().Count > 0) return "not set: the iotnative config cannot be used (see the log)";
         if (_config.IsDiscoveryMode) return "none yet: discovery has not given one";
 
         endpoint = IotEndpoint.From(_config);

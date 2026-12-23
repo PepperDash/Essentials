@@ -6,7 +6,7 @@ using Xunit;
 namespace PepperDash.Essentials.Tests.Iot;
 
 /// <summary>
-/// State goes to the device-push shadow under the feature's key, keyed by device: in full at every connect,
+/// State goes to the native-device shadow under the feature's key, keyed by device: in full at every connect,
 /// then only what changed, with rapid changes coalesced into one update and anything over 8 KB refused.
 /// </summary>
 public class IotStateFeatureTests
@@ -31,7 +31,7 @@ public class IotStateFeatureTests
         sink.Connect();
 
         var update = sink.ShadowUpdates.Should().ContainSingle().Subject;
-        update.Topic.Should().Be("$aws/things/test-ggv2-company-device/shadow/name/device-push/update");
+        update.Topic.Should().Be("$aws/things/test-ggv2-company-device/shadow/name/native-device/update");
         update.Qos.Should().Be(1);
         JToken.DeepEquals(update.Payload, JObject.Parse(
             """{"state":{"reported":{"schemaVersion":"1.0","readings":{"dev1":{"reading":5,"label":"label"}}}}}"""))

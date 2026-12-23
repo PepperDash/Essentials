@@ -57,14 +57,14 @@ internal sealed class NoteCommandFeature : IotCommandFeature
 }
 
 /// <summary>
-/// Commands arrive on device-push/v1/{thing}/cmd/{feature}/{command}; the framework checks the envelope, hands the data
+/// Commands arrive on native-device/v1/{thing}/cmd/{feature}/{command}; the framework checks the envelope, hands the data
 /// to the feature of the device named by deviceKey, and answers on .../accepted or .../rejected with
 /// correlationId = the command's messageId.
 /// </summary>
 public class IotCommandFeatureTests
 {
     private const string Thing = "test-ggv2-company-device";
-    private const string Topic = "device-push/v1/" + Thing + "/cmd/note/add";
+    private const string Topic = "native-device/v1/" + Thing + "/cmd/note/add";
 
     private static readonly IotFeatureFactoryEntry Entry =
         new(typeof(ITestNotes), NoteCommandFeature.FeatureName, d => new NoteCommandFeature(d));
@@ -230,7 +230,7 @@ public class IotCommandFeatureTests
     {
         var (sink, _, a, _) = Create();
 
-        sink.Receive($"device-push/v1/{Thing}/cmd/note/remove", Command(new { deviceKey = "room-a", text = "hi" }, type: "note.remove"));
+        sink.Receive($"native-device/v1/{Thing}/cmd/note/remove", Command(new { deviceKey = "room-a", text = "hi" }, type: "note.remove"));
 
         a.Notes.Should().BeEmpty();
         sink.Sent.Should().BeEmpty();

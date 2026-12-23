@@ -16,7 +16,7 @@ using Debug = PepperDash.Core.Debug;
 namespace PepperDash.Essentials.Tests.Iot;
 
 /// <summary>
-/// IoT is opt-in per processor. With the iotpush device's enabled false, or no iotpush device at all, nothing
+/// IoT is opt-in per processor. With the iotnative device's enabled false, or no iotnative device at all, nothing
 /// connects and no feature is created, even for devices its features name, and nothing throws.
 /// </summary>
 // Serialized with the other tests that replace the global logger or use DeviceManager.
@@ -60,7 +60,7 @@ public sealed class IotOptInTests : IDisposable
     }
 
     [Fact]
-    public void IotpushDisabled_WithFeaturesAndDevicesListed_NothingConnects_NoFeatures_OneInformationLine()
+    public void IotnativeDisabled_WithFeaturesAndDevicesListed_NothingConnects_NoFeatures_OneInformationLine()
     {
         var broker = new FakeBroker().Succeed();
         var store = new Secrets(rootCa: CaPem);
@@ -73,10 +73,10 @@ public sealed class IotOptInTests : IDisposable
                 ["debug-level"] = new JObject(),
             },
             ["mode"] = "not-a-mode",
-        }.ToObject<IotPushConfig>()!;
+        }.ToObject<IotNativeConfig>()!;
         DeviceManager.Initialize(null!);
 
-        var iot = new IotPushDevice("iot-off-test", "AWS IoT", config, () => null!, broker.Create,
+        var iot = new IotNativeDevice("iot-off-test", "AWS IoT", config, () => null!, broker.Create,
             (d, t) => Task.CompletedTask, store.Read);
         var device = new ReadingDevice("iot-off-test-dev");
         Add(iot);
@@ -101,10 +101,10 @@ public sealed class IotOptInTests : IDisposable
     }
 
     [Fact]
-    public void NoIotpushDevice_ActivatingADevice_CreatesNothingAndDoesNotThrow()
+    public void NoIotnativeDevice_ActivatingADevice_CreatesNothingAndDoesNotThrow()
     {
         DeviceManager.Initialize(null!);
-        DeviceManager.AllDevices.OfType<IIotPushController>().Should().BeEmpty();
+        DeviceManager.AllDevices.OfType<IIotNativeController>().Should().BeEmpty();
         var device = new ReadingDevice("iot-none-activate");
 
         var act = () => device.Activate();

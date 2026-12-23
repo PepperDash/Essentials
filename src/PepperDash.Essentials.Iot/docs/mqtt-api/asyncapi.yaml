@@ -2,7 +2,7 @@ asyncapi: 3.0.0
 id: urn:pepperdash:portal:essentials-iot-mqtt-api
 info:
   title: Essentials IoT MQTT API
-  version: 0.8.0
+  version: 0.9.0
   description: |
     MQTT contract between a Crestron processor running PepperDash Essentials v3 and Portal, direct to AWS IoT Core or
     through a site Greengrass core. Written from the processor's point of view: `send` = Essentials publishes,
@@ -14,18 +14,18 @@ info:
     | | |
     |---|---|
     | Thing name / client id | `{env}-ggv2-{companyId}-{deviceId}` (the Portal device id). Always the MQTT client id. Appears in every topic. |
-    | Where the processor connects | Set by the `iotpush` device's `mode`. `direct`: AWS IoT Core at `endpoint`, the account's ATS data endpoint. `discovery` (the normal setting with a site core): Greengrass discovery at `greengrass-ats.iot.{region}.amazonaws.com` gives the core's broker endpoints and CA(s); the processor tries the endpoints in order, trusting those CAs. Discovery runs at program start and `iotreload`, and again at once when no remembered endpoint accepts the connection, so a new core CA or address is picked up by itself; its answer is kept in memory only. `core` (bench and fallback only): a fixed `coreHost`, `corePort` and `coreCaFile`; nothing recovers on its own when the core's CA changes. |
+    | Where the processor connects | Set by the `iotnative` device's `mode`. `direct`: AWS IoT Core at `endpoint`, the account's ATS data endpoint. `discovery` (the normal setting with a site core): Greengrass discovery at `greengrass-ats.iot.{region}.amazonaws.com` gives the core's broker endpoints and CA(s); the processor tries the endpoints in order, trusting those CAs. Discovery runs at program start and `iotreload`, and again at once when no remembered endpoint accepts the connection, so a new core CA or address is picked up by itself; its answer is kept in memory only. `core` (bench and fallback only): a fixed `coreHost`, `corePort` and `coreCaFile`; nothing recovers on its own when the core's CA changes. |
     | Ports | Direct to AWS IoT Core: 443 only, ALPN `x-amzn-mqtt-ca`. Discovery API: 443, ALPN `x-amzn-http-ca`, mutual TLS with the device certificate. Site core broker: in `discovery` mode the port the core's connectivity info gives; in `core` mode 443 (default) or 8883, the two ports a Greengrass broker listens on, and any other `corePort` is a config error and nothing connects. |
-    | Credentials | The private key comes only from the processor's encrypted secret store. The device certificate and the optional root CA are read from `device.pem.crt` and `AmazonRootCA1.pem` in the program's `iot` folder (`/user/program{slot}/iot/`) when there, else from the store. A `certificate`, `privateKey` or `rootCa` property, or any value that looks like PEM, in the `iotpush` config is a config error: it is logged by property name (never the value) and nothing connects until it is removed. The thing's IoT policy must allow `greengrass:Discover` for `discovery` mode. |
+    | Credentials | The private key comes only from the processor's encrypted secret store. The device certificate and the optional root CA are read from `device.pem.crt` and `AmazonRootCA1.pem` in the program's `iot` folder (`/user/program{slot}/iot/`) when there, else from the store. A `certificate`, `privateKey` or `rootCa` property, or any value that looks like PEM, in the `iotnative` config is a config error: it is logged by property name (never the value) and nothing connects until it is removed. The thing's IoT policy must allow `greengrass:Discover` for `discovery` mode. |
     | MQTT version | 3.1.1 (the core broker). TLS 1.2 with the device certificate. `cleanSession` false, keep-alive 60 s. MQTT 5 features are not used. |
     | Connection status | Portal shows a `direct` device online or offline from AWS IoT Core's own connect and disconnect events for its client id, kept in the named shadow `device-connection`. That shadow is Portal's: the processor never reads or writes it, and its policy does not allow it. The processor sends nothing for this. Portal shows the device offline only after it has stayed disconnected for 90 s, so a program restart or a reconnect does not show as offline. A lost connection is seen once the broker gives up on it, 1.5 times the keep-alive (90 s), and then the same 90 s apply. Not used in `discovery` or `core` mode, where the processor connects to a site core. |
-    | Features | The `iotpush` device's `features` object is the one place that switches features on, by key (`comm-status`, `rating`, `debug-level`, `identity`, `help`); nothing is sent for a feature it does not name. A device-level feature (`comm-status`, `rating`, `help`) reports only the device keys its `devices` lists, and none when the list is missing or empty; a processor-level feature (`debug-level`, `identity`) is on when its key is present (`{}`). With the `iotpush` device's `enabled` false nothing connects and nothing is sent; cloud data is left as it is. |
-    | State | Named shadows from a fixed list (only `device-push` so far). A feature's shadow is named `device-push-{feature}`; a feature whose data can outgrow 8 KB is declared as paged and adds `device-push-{feature}-2`, `-3` and so on (none yet). `device-push` keeps its name. Each state or desired feature owns one section of one shadow: `reported.{section}.{key}` and `desired.{section}.{key}`, or the whole section `reported.{section}` for a feature with one entry per program (`debug`). Every path is fixed, the same on every processor, so Portal can define one property per path: `{key}` is a numbered slot (`devices.d1` to `devices.d16`, by position in `features.comm-status.devices`), never a key that changes per processor. Collections are objects keyed by id (an update merges objects and replaces arrays). `null` deletes a key. Updates are partial: only what changed. Every full report carries `reported.schemaVersion`. |
+    | Features | The `iotnative` device's `features` object is the one place that switches features on, by key (`comm-status`, `rating`, `debug-level`, `identity`, `help`); nothing is sent for a feature it does not name. A device-level feature (`comm-status`, `rating`, `help`) reports only the device keys its `devices` lists, and none when the list is missing or empty; a processor-level feature (`debug-level`, `identity`) is on when its key is present (`{}`). With the `iotnative` device's `enabled` false nothing connects and nothing is sent; cloud data is left as it is. |
+    | State | Named shadows from a fixed list (only `native-device` so far). A feature's shadow is named `native-device-{feature}`; a feature whose data can outgrow 8 KB is declared as paged and adds `native-device-{feature}-2`, `-3` and so on (none yet). `native-device` keeps its name. Each state or desired feature owns one section of one shadow: `reported.{section}.{key}` and `desired.{section}.{key}`, or the whole section `reported.{section}` for a feature with one entry per program (`debug`). Every path is fixed, the same on every processor, so Portal can define one property per path: `{key}` is a numbered slot (`devices.d1` to `devices.d16`, by position in `features.comm-status.devices`), never a key that changes per processor. Collections are objects keyed by id (an update merges objects and replaces arrays). `null` deletes a key. Updates are partial: only what changed. Every full report carries `reported.schemaVersion`. |
     | Desired | Portal writes `desired.{section}.{key}` or, for a one-entry section, `desired.{section}` (one field or many). The processor reads it from the `get` reply at connect and from each `update/delta`, applies it if valid, then reports what it now holds at the same path under `reported`, so the delta clears. Invalid or unknown entries are logged and ignored. The processor never writes `desired`. |
     | At every connect | For each shadow in use, the processor subscribes to `update/delta`, `get/accepted`, `get/rejected`, `update/accepted` and `update/rejected`; sends every entry in full (with `schemaVersion`); then publishes an empty `get`. From the `get/accepted` reply it applies `desired`, deletes (with `null`) entries in its own sections that it no longer reports and fields of its entries that the entry no longer has (such as what a slot's earlier device left), and deletes the whole section of any state or desired feature the processor has switched off. `get/rejected` with code 404 means the shadow has no document yet. |
-    | Events and commands | `device-push/v1/{thingName}/evt/{feature}/{event}` and `.../cmd/{feature}/{command}`; replies on `.../accepted` and `.../rejected` with `correlationId` = the request's `messageId`. Every one carries the envelope (`schemas/envelope.json`). Events are sent once and not queued while the processor is offline (dropped, logged and counted). The processor subscribes to one exact topic per command it supports, never a wildcard. A command's `type` is `{feature}.{command}`, its `messageId` a UUID, and its `data` always carries `deviceKey`, the Essentials key of the device it is for. The processor answers every command it reads: `command.accepted` on `.../accepted` once the device has it, or `command.rejected` on `.../rejected` with a `reason` (unreadable, wrong `type`, another major `schemaVersion`, no such device, invalid data, or refused). A repeated `messageId` (a QoS 1 duplicate) is ignored and not answered again. |
+    | Events and commands | `native-device/v1/{thingName}/evt/{feature}/{event}` and `.../cmd/{feature}/{command}`; replies on `.../accepted` and `.../rejected` with `correlationId` = the request's `messageId`. Every one carries the envelope (`schemas/envelope.json`). Events are sent once and not queued while the processor is offline (dropped, logged and counted). The processor subscribes to one exact topic per command it supports, never a wildcard. A command's `type` is `{feature}.{command}`, its `messageId` a UUID, and its `data` always carries `deviceKey`, the Essentials key of the device it is for. The processor answers every command it reads: `command.accepted` on `.../accepted` once the device has it, or `command.rejected` on `.../rejected` with a `reason` (unreadable, wrong `type`, another major `schemaVersion`, no such device, invalid data, or refused). A repeated `messageId` (a QoS 1 duplicate) is ignored and not answered again. |
     | Timestamps | Every timestamp Essentials creates is UTC, ISO 8601 with `Z`, formatted with the invariant culture (the processor's culture cannot change it): the envelope `timestamp` with milliseconds (`2026-12-02T15:04:05.678Z`), state and event data (`since`, `receivedAt`) in whole seconds (`2026-12-02T15:04:05Z`). Values a device reports about itself are passed through as the device gave them. |
-    | Versioning | `schemaVersion` `major.minor` in every payload. Minor = additive, receivers ignore unknown fields (no schema uses `additionalProperties: false`). Major = new topic version `device-push/v2/...` or new shadow name. |
+    | Versioning | `schemaVersion` `major.minor` in every payload. Minor = additive, receivers ignore unknown fields (no schema uses `additionalProperties: false`). Major = new topic version `native-device/v2/...` or new shadow name. |
     | QoS | 1 on every publish. Duplicates are dropped by `messageId` (events) or are idempotent (shadow reported state). |
     | Inbound limits | The processor drops unread any inbound message over 64 KB, refuses JSON nested deeper than 32 levels or that is not one JSON object, and refuses a single desired entry over 8 KB. |
     | AWS limits that bind | Topic ≤ 256 bytes, ≤ 7 slashes · payload ≤ 128 KB · shadow document ≤ 8 KB (adjustable quota) · 20 shadow requests/s per shadow · 100 publishes/s per connection. No documented cap on named shadows per thing. The processor refuses to send a shadow update that would take the document over 8 KB, or an event payload over 128 KB. |
@@ -34,17 +34,19 @@ info:
 
     | Feature key | Kind | Where | Since |
     |---|---|---|---|
-    | `comm-status` | state | shadow `device-push`, section `devices`, slots `d1` to `d16` for the devices `features.comm-status.devices` lists | 0.1.0; slots and `key` in 0.4.0 (before: keyed by device key) |
-    | `rating` | event | `device-push/v1/{thingName}/evt/rating/feedback-received` | 0.2.0; `deviceName` added in 0.3.0 |
-    | `debug-level` | desired | shadow `device-push`, the fixed path `debug.level` | 0.3.0; fixed path in 0.4.0 (before: `debug.{iotpushKey}.level`) |
-    | `identity` | state | shadow `device-push`, the fixed section `identity`: the processor's serial number, MAC address, host name and IP address | 0.8.0 |
-    | `help` | event and command | `device-push/v1/{thingName}/evt/help/requested` out; `device-push/v1/{thingName}/cmd/help/respond` in, answered on `.../accepted` or `.../rejected` | 0.5.0 |
+    | `comm-status` | state | shadow `native-device`, section `devices`, slots `d1` to `d16` for the devices `features.comm-status.devices` lists | 0.1.0; slots and `key` in 0.4.0 (before: keyed by device key) |
+    | `rating` | event | `native-device/v1/{thingName}/evt/rating/feedback-received` | 0.2.0; `deviceName` added in 0.3.0 |
+    | `debug-level` | desired | shadow `native-device`, the fixed path `debug.level` | 0.3.0; fixed path in 0.4.0 (before: `debug.{iotnativeKey}.level`) |
+    | `identity` | state | shadow `native-device`, the fixed section `identity`: the processor's serial number, MAC address, host name and IP address | 0.8.0 |
+    | `help` | event and command | `native-device/v1/{thingName}/evt/help/requested` out; `native-device/v1/{thingName}/cmd/help/respond` in, answered on `.../accepted` or `.../rejected` | 0.5.0 |
 
-    **0.8.0:** adds the `identity` feature: the processor's own identifiers at `identity` of the `device-push` shadow.
+    **0.9.0 (breaking):** the feature is now named Native Device. The shadow is `native-device`, the topic prefix is `native-device/v1/`, and the Essentials config type is `iotnative`. Payloads are unchanged.
+
+    **0.8.0:** adds the `identity` feature: the processor's own identifiers at `identity` of the `native-device` shadow.
 
     **0.7.0:** documents how Portal shows a `direct` device online or offline ("Connection status" above). No message changed.
 
-    **0.6.0 (breaking):** the wire names are now vendor-neutral. Shadow `essentials-push` became `device-push`, and the topic prefix `essentials/v1/` became `device-push/v1/`. Portal calls the feature Device Push; the same contract is meant for any device Portal accepts pushed data from. Nothing else changed.
+    **0.6.0 (breaking):** the wire names became vendor-neutral. The same contract is meant for any device Portal accepts data from.
   tags:
     - name: shadow
       description: State kept in a named shadow.
@@ -59,7 +61,7 @@ servers:
     protocol: secure-mqtt
     protocolVersion: '3.1.1'
     title: AWS IoT Core (direct)
-    description: The account's ATS data endpoint, from `iotpush.endpoint` (`mode` `direct`). Port 443 only. TLS 1.2, X.509 client certificate, ALPN `x-amzn-mqtt-ca`.
+    description: The account's ATS data endpoint, from `iotnative.endpoint` (`mode` `direct`). Port 443 only. TLS 1.2, X.509 client certificate, ALPN `x-amzn-mqtt-ca`.
     variables:
       iotEndpoint:
         description: Per-environment endpoint host, e.g. `a1b2c3d4e5f6g7-ats.iot.us-east-1.amazonaws.com`.
@@ -73,12 +75,12 @@ servers:
     protocol: secure-mqtt
     protocolVersion: '3.1.1'
     title: Greengrass core (site)
-    description: The site core's MQTT broker. `mode` `discovery`, the normal setting, takes its host, port and CA(s) from Greengrass discovery; `mode` `core`, bench and fallback only, from `iotpush.coreHost`, `iotpush.corePort` and the CA in `iotpush.coreCaFile`. Same device certificate; the core checks it against the company's thing-name pattern. The core's MQTT bridge relays the processor's shadow topics, its event topics and its command replies to IoT Core, and its command topics from IoT Core; the core's certificate policy must allow those topics too.
+    description: The site core's MQTT broker. `mode` `discovery`, the normal setting, takes its host, port and CA(s) from Greengrass discovery; `mode` `core`, bench and fallback only, from `iotnative.coreHost`, `iotnative.corePort` and the CA in `iotnative.coreCaFile`. Same device certificate; the core checks it against the company's thing-name pattern. The core's MQTT bridge relays the processor's shadow topics, its event topics and its command replies to IoT Core, and its command topics from IoT Core; the core's certificate policy must allow those topics too.
     variables:
       coreHost:
-        description: The core broker's host on the site network, from the core's connectivity info (discovery) or `iotpush.coreHost` (core). Must be a name or address the core's server certificate carries.
+        description: The core broker's host on the site network, from the core's connectivity info (discovery) or `iotnative.coreHost` (core). Must be a name or address the core's server certificate carries.
       brokerPort:
-        description: From the core's connectivity info (discovery), or `iotpush.corePort` (core), where 443 (default) or 8883 are the only values and any other is a config error.
+        description: From the core's connectivity info (discovery), or `iotnative.corePort` (core), where 443 (default) or 8883 are the only values and any other is a config error.
         default: '443'
         enum: ['443', '8883']
     bindings:
@@ -88,9 +90,9 @@ servers:
         keepAlive: 60
 
 channels:
-  pushShadowUpdate:
-    address: $aws/things/{thingName}/shadow/name/device-push/update
-    title: device-push shadow update
+  nativeDeviceShadowUpdate:
+    address: $aws/things/{thingName}/shadow/name/native-device/update
+    title: native-device shadow update
     description: |
       Processor publishes `{"state": {"reported": {...}}}`: in full at every connect (with `schemaVersion`), then only
       the keys that changed, collected for about a second into one update. `null` deletes an entry or a whole section.
@@ -98,56 +100,56 @@ channels:
     parameters:
       thingName: { $ref: '#/components/parameters/thingName' }
     messages:
-      pushReported: { $ref: '#/components/messages/pushReported' }
+      nativeDeviceReported: { $ref: '#/components/messages/nativeDeviceReported' }
     tags: [{ name: shadow }]
-  pushShadowUpdateAccepted:
-    address: $aws/things/{thingName}/shadow/name/device-push/update/accepted
-    title: device-push update accepted
+  nativeDeviceShadowUpdateAccepted:
+    address: $aws/things/{thingName}/shadow/name/native-device/update/accepted
+    title: native-device update accepted
     description: AWS confirms an update, the processor's or Portal's, with the new `version` (standard shadow response document). The processor keeps its copy of `desired` from it, for the 8 KB size check.
     parameters:
       thingName: { $ref: '#/components/parameters/thingName' }
     messages:
       shadowAccepted: { $ref: '#/components/messages/shadowAccepted' }
     tags: [{ name: shadow }]
-  pushShadowUpdateRejected:
-    address: $aws/things/{thingName}/shadow/name/device-push/update/rejected
-    title: device-push update rejected
+  nativeDeviceShadowUpdateRejected:
+    address: $aws/things/{thingName}/shadow/name/native-device/update/rejected
+    title: native-device update rejected
     description: AWS rejects an update (bad JSON, over 8 KB, version conflict). Standard shadow error document. Logged and counted.
     parameters:
       thingName: { $ref: '#/components/parameters/thingName' }
     messages:
       shadowRejected: { $ref: '#/components/messages/shadowRejected' }
     tags: [{ name: shadow }]
-  pushShadowUpdateDelta:
-    address: $aws/things/{thingName}/shadow/name/device-push/update/delta
-    title: device-push delta
+  nativeDeviceShadowUpdateDelta:
+    address: $aws/things/{thingName}/shadow/name/native-device/update/delta
+    title: native-device delta
     description: AWS sends the fields of `desired` that differ from `reported`, under `state`, as `{section}.{key}.{field}` (or `{section}.{field}` for a one-entry section such as `debug`). The processor hands each entry to the desired feature that owns the section, then reports what it applied.
     parameters:
       thingName: { $ref: '#/components/parameters/thingName' }
     messages:
-      pushDelta: { $ref: '#/components/messages/pushDelta' }
+      nativeDeviceDelta: { $ref: '#/components/messages/nativeDeviceDelta' }
     tags: [{ name: shadow }]
-  pushShadowGet:
-    address: $aws/things/{thingName}/shadow/name/device-push/get
-    title: device-push get
+  nativeDeviceShadowGet:
+    address: $aws/things/{thingName}/shadow/name/native-device/get
+    title: native-device get
     description: Empty publish, at every connect after the full report, and when the shadow is first used while connected.
     parameters:
       thingName: { $ref: '#/components/parameters/thingName' }
     messages:
       shadowGet: { $ref: '#/components/messages/shadowGet' }
     tags: [{ name: shadow }]
-  pushShadowGetAccepted:
-    address: $aws/things/{thingName}/shadow/name/device-push/get/accepted
-    title: device-push document
+  nativeDeviceShadowGetAccepted:
+    address: $aws/things/{thingName}/shadow/name/native-device/get/accepted
+    title: native-device document
     description: The whole shadow document (`state.desired`, `state.reported`, `state.delta`, `version`, `metadata`). The processor applies `desired`, deletes entries it no longer reports in its own sections, and deletes the sections of features switched off.
     parameters:
       thingName: { $ref: '#/components/parameters/thingName' }
     messages:
       shadowDocument: { $ref: '#/components/messages/shadowDocument' }
     tags: [{ name: shadow }]
-  pushShadowGetRejected:
-    address: $aws/things/{thingName}/shadow/name/device-push/get/rejected
-    title: device-push get rejected
+  nativeDeviceShadowGetRejected:
+    address: $aws/things/{thingName}/shadow/name/native-device/get/rejected
+    title: native-device get rejected
     description: AWS answers the get with an error. Code 404 means the shadow has no document yet (logged as information); anything else is logged as a warning.
     parameters:
       thingName: { $ref: '#/components/parameters/thingName' }
@@ -155,7 +157,7 @@ channels:
       shadowRejected: { $ref: '#/components/messages/shadowRejected' }
     tags: [{ name: shadow }]
   ratingFeedbackReceived:
-    address: device-push/v1/{thingName}/evt/rating/feedback-received
+    address: native-device/v1/{thingName}/evt/rating/feedback-received
     title: Session rating received
     description: |
       One message per session rating a room takes (thumbs up or down, or no answer), sent when the room receives it.
@@ -166,7 +168,7 @@ channels:
       ratingFeedbackReceived: { $ref: '#/components/messages/ratingFeedbackReceived' }
     tags: [{ name: event }]
   helpRequested:
-    address: device-push/v1/{thingName}/evt/help/requested
+    address: native-device/v1/{thingName}/evt/help/requested
     title: Help requested
     description: |
       One message per help request a room makes, sent when it is made. Feature `help`, from any device with
@@ -177,7 +179,7 @@ channels:
       helpRequested: { $ref: '#/components/messages/helpRequested' }
     tags: [{ name: event }]
   helpRespond:
-    address: device-push/v1/{thingName}/cmd/help/respond
+    address: native-device/v1/{thingName}/cmd/help/respond
     title: Answer a help request
     description: |
       An answer for a room, usually to one of its help requests. The processor hands the text to the room
@@ -188,7 +190,7 @@ channels:
       helpRespond: { $ref: '#/components/messages/helpRespond' }
     tags: [{ name: command }]
   helpRespondAccepted:
-    address: device-push/v1/{thingName}/cmd/help/respond/accepted
+    address: native-device/v1/{thingName}/cmd/help/respond/accepted
     title: Help answer accepted
     description: The room has the answer. `correlationId` is the command's `messageId`.
     parameters:
@@ -197,7 +199,7 @@ channels:
       commandAccepted: { $ref: '#/components/messages/commandAccepted' }
     tags: [{ name: command }]
   helpRespondRejected:
-    address: device-push/v1/{thingName}/cmd/help/respond/rejected
+    address: native-device/v1/{thingName}/cmd/help/respond/rejected
     title: Help answer rejected
     description: The answer was not handed to the room; `data.reason` says why. `correlationId` is the command's `messageId` when it had a valid one.
     parameters:
@@ -207,36 +209,36 @@ channels:
     tags: [{ name: command }]
 
 operations:
-  reportPushShadow:
+  reportNativeDeviceShadow:
     action: send
-    channel: { $ref: '#/channels/pushShadowUpdate' }
-    title: Report the device-push sections
+    channel: { $ref: '#/channels/nativeDeviceShadowUpdate' }
+    title: Report the native-device sections
     summary: '`devices` (comm-status) on every status change, `debug` (debug-level) after each applied change, and all of it in full at connect.'
     bindings: { mqtt: { qos: 1, retain: false } }
   receiveUpdateAccepted:
     action: receive
-    channel: { $ref: '#/channels/pushShadowUpdateAccepted' }
+    channel: { $ref: '#/channels/nativeDeviceShadowUpdateAccepted' }
     title: Update accepted
   receiveUpdateRejected:
     action: receive
-    channel: { $ref: '#/channels/pushShadowUpdateRejected' }
+    channel: { $ref: '#/channels/nativeDeviceShadowUpdateRejected' }
     title: Update rejected
   receiveDelta:
     action: receive
-    channel: { $ref: '#/channels/pushShadowUpdateDelta' }
+    channel: { $ref: '#/channels/nativeDeviceShadowUpdateDelta' }
     title: Receive what Portal changed in desired
-  getPushShadow:
+  getNativeDeviceShadow:
     action: send
-    channel: { $ref: '#/channels/pushShadowGet' }
+    channel: { $ref: '#/channels/nativeDeviceShadowGet' }
     title: Get the shadow at connect
     bindings: { mqtt: { qos: 1 } }
-  receivePushShadow:
+  receiveNativeDeviceShadow:
     action: receive
-    channel: { $ref: '#/channels/pushShadowGetAccepted' }
+    channel: { $ref: '#/channels/nativeDeviceShadowGetAccepted' }
     title: Receive the shadow document
   receiveGetRejected:
     action: receive
-    channel: { $ref: '#/channels/pushShadowGetRejected' }
+    channel: { $ref: '#/channels/nativeDeviceShadowGetRejected' }
     title: Get rejected
   sendRatingFeedbackReceived:
     action: send
@@ -269,11 +271,11 @@ operations:
 components:
   parameters:
     thingName:
-      description: '`{env}-ggv2-{companyId}-{deviceId}`, assigned by Portal when push is set up.'
+      description: '`{env}-ggv2-{companyId}-{deviceId}`, assigned by Portal when Native Device is set up.'
   messages:
-    pushReported:
-      name: pushReported
-      title: device-push reported
+    nativeDeviceReported:
+      name: nativeDeviceReported
+      title: native-device reported
       summary: '`devices`: comm status and identity per listed device, in slots `d1` to `d16`. `debug`: the program''s console debug level at `debug.level`.'
       contentType: application/json
       payload:
@@ -323,14 +325,14 @@ components:
                 debug:
                   level: Debug
         - name: featureSwitchedOff
-          summary: At connect, after comm-status was taken out of the iotpush features and the cloud copy still had its section.
+          summary: At connect, after comm-status was taken out of the iotnative features and the cloud copy still had its section.
           payload:
             state:
               reported:
                 devices: null
-    pushDelta:
-      name: pushDelta
-      title: device-push delta
+    nativeDeviceDelta:
+      name: nativeDeviceDelta
+      title: native-device delta
       summary: The fields of desired that differ from reported, by section (and key, in a section with one entry per key).
       contentType: application/json
       payload:
@@ -497,7 +499,7 @@ components:
           summary: The get reply for a shadow never written.
           payload:
             code: 404
-            message: "No shadow exists with name: 'device-push'"
+            message: "No shadow exists with name: 'native-device'"
     shadowGet:
       name: shadowGet
       title: Shadow get (empty)

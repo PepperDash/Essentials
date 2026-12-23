@@ -10,7 +10,7 @@ using Serilog.Events;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// The program's entry: the whole <c>debug</c> section of the <c>device-push</c> shadow, the same shape in
+/// The program's entry: the whole <c>debug</c> section of the <c>native-device</c> shadow, the same shape in
 /// <c>desired</c> and <c>reported</c> (spec 0.4.0, <c>debug-level.json</c>).
 /// </summary>
 internal sealed class DebugLevelEntry
@@ -25,12 +25,12 @@ internal sealed class DebugLevelEntry
 
 /// <summary>
 /// Desired feature <c>debug-level</c>, the worked example of a desired feature: Portal sets the program's console debug
-/// level (the level <c>appdebug</c> sets) by writing <c>desired.debug.level</c> in the <c>device-push</c> shadow;
+/// level (the level <c>appdebug</c> sets) by writing <c>desired.debug.level</c> in the <c>native-device</c> shadow;
 /// the processor applies it and reports the level it now has at <c>reported.debug.level</c>.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The debug level belongs to the program, and the <c>iotpush</c> device is the program's one IoT device, so the
+/// The debug level belongs to the program, and the <c>iotnative</c> device is the program's one IoT device, so the
 /// feature is created only for that device. Its entry is the whole <c>debug</c> section (<see cref="EntryKey"/> is
 /// null): one fixed path on every processor, which Portal can define as one property.
 /// </para>
@@ -54,7 +54,7 @@ internal sealed class DebugLevelFeature : IotDesiredFeature<DebugLevelEntry>
     /// <summary>
     /// The shadow the feature writes.
     /// </summary>
-    public static readonly IotShadow FeatureShadow = IotShadow.DevicePush;
+    public static readonly IotShadow FeatureShadow = IotShadow.NativeDevice;
 
     /// <summary>
     /// The level names accepted, most verbose first: the Essentials debug levels.
@@ -64,7 +64,7 @@ internal sealed class DebugLevelFeature : IotDesiredFeature<DebugLevelEntry>
     private readonly Func<LogEventLevel> _readLevel;
     private readonly Action<LogEventLevel> _setLevel;
 
-    /// <param name="device">The iotpush device.</param>
+    /// <param name="device">The iotnative device.</param>
     /// <param name="readLevel">Reads the console level. Defaults to <see cref="Debug.ConsoleMinimumLogLevel"/>.</param>
     /// <param name="setLevel">Sets it. Defaults to <see cref="Debug.SetDebugLevel(LogEventLevel, int)"/>.</param>
     public DebugLevelFeature(EssentialsDevice device, Func<LogEventLevel> readLevel = null, Action<LogEventLevel> setLevel = null)
@@ -80,9 +80,9 @@ internal sealed class DebugLevelFeature : IotDesiredFeature<DebugLevelEntry>
     public override string EntryKey => null;
 
     /// <summary>
-    /// Only the iotpush device: the debug level is the program's.
+    /// Only the iotnative device: the debug level is the program's.
     /// </summary>
-    public static bool Qualifies(EssentialsDevice device) => device is IotPushDevice;
+    public static bool Qualifies(EssentialsDevice device) => device is IotNativeDevice;
 
     protected override void Start()
     {

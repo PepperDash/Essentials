@@ -32,7 +32,7 @@ internal interface IIotFeatureHost
 internal abstract class IotFeature : IKeyed
 {
     /// <summary>
-    /// The feature's name: the key that switches it on in the <c>iotpush</c> device's <c>features</c> list and, for
+    /// The feature's name: the key that switches it on in the <c>iotnative</c> device's <c>features</c> list and, for
     /// events, the topic segment <c>evt/{feature}</c>.
     /// </summary>
     public string FeatureKey { get; }
@@ -260,7 +260,7 @@ internal sealed class IotEventDefinition<TData> where TData : class
 }
 
 /// <summary>
-/// An event feature: sends each event once on <c>device-push/v1/{thing}/evt/{feature}/{event}</c> in the spec
+/// An event feature: sends each event once on <c>native-device/v1/{thing}/evt/{feature}/{event}</c> in the spec
 /// envelope, QoS 1. Declare each event as an <see cref="IotEventDefinition{TData}"/> and call
 /// <see cref="PublishEvent{TData}"/>.
 /// </summary>
@@ -324,7 +324,7 @@ internal sealed class IotCommandDefinition<TData> where TData : class
 }
 
 /// <summary>
-/// A command feature: receives commands from the cloud on <c>device-push/v1/{thing}/cmd/{feature}/{command}</c> and,
+/// A command feature: receives commands from the cloud on <c>native-device/v1/{thing}/cmd/{feature}/{command}</c> and,
 /// being an <see cref="IotEventFeature"/>, can also send events. Declare each command with
 /// <see cref="AddCommand{TData}"/> in the constructor. The framework subscribes to each command's topic, checks the
 /// envelope, finds the feature for the device named by the data's <c>deviceKey</c>, validates the data, and calls the

@@ -8,7 +8,7 @@ using Newtonsoft.Json.Linq;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// Properties of the <c>iotpush</c> device: whether IoT is on for this processor, which features it reports, and
+/// Properties of the <c>iotnative</c> device: whether IoT is on for this processor, which features it reports, and
 /// where the MQTT connection goes.
 /// </summary>
 /// <remarks>
@@ -21,7 +21,7 @@ namespace PepperDash.Essentials.Iot;
 /// </para>
 /// <para>Key names are provisional until the team settles the config shape.</para>
 /// </remarks>
-public class IotPushConfig
+public class IotNativeConfig
 {
     /// <summary>
     /// <see cref="Mode"/> value: straight to the AWS IoT Core data endpoint.
@@ -55,7 +55,7 @@ public class IotPushConfig
 
     /// <summary>
     /// IoT for the whole processor. False: nothing connects, no feature is created and no device is reported, and
-    /// nothing else in the config needs to be valid. Default true: adding the <c>iotpush</c> device is the opt-in, and
+    /// nothing else in the config needs to be valid. Default true: adding the <c>iotnative</c> device is the opt-in, and
     /// what it reports is only what <see cref="Features"/> names.
     /// </summary>
     [JsonProperty("enabled")]
@@ -298,7 +298,7 @@ public class IotPushConfig
         return found
             .Distinct(StringComparer.Ordinal)
             .Select(path => $"{path} holds a certificate or key, or is named for one: the device certificate, its key " +
-                $"and the root CA are read only from the {IotCredentials.ProviderKey} store; remove {path} from the iotpush config")
+                $"and the root CA are read only from the {IotCredentials.ProviderKey} store; remove {path} from the iotnative config")
             .ToList();
     }
 
@@ -334,7 +334,7 @@ public class IotPushConfig
 }
 
 /// <summary>
-/// One feature's entry in <see cref="IotPushConfig.Features"/>.
+/// One feature's entry in <see cref="IotNativeConfig.Features"/>.
 /// </summary>
 public class IotFeatureSettings
 {
@@ -347,7 +347,7 @@ public class IotFeatureSettings
     public List<string> Devices { get; set; }
 
     /// <summary>
-    /// Every other property, kept so <see cref="IotPushConfig.Validate"/> can refuse a certificate or key put there.
+    /// Every other property, kept so <see cref="IotNativeConfig.Validate"/> can refuse a certificate or key put there.
     /// </summary>
     [JsonExtensionData]
     internal IDictionary<string, JToken> OtherProperties { get; set; } = new Dictionary<string, JToken>();

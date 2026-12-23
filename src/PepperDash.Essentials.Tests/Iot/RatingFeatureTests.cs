@@ -26,7 +26,7 @@ internal sealed class RatedRoom : EssentialsDevice, IHasSessionFeedback
 /// </summary>
 public class RatingFeatureTests
 {
-    private const string Topic = "device-push/v1/test-ggv2-company-device/evt/rating/feedback-received";
+    private const string Topic = "native-device/v1/test-ggv2-company-device/evt/rating/feedback-received";
 
     private static readonly IotFeatureFactoryEntry Entry =
         new(typeof(IHasSessionFeedback), RatingFeature.FeatureName, d => new RatingFeature(d));
@@ -262,7 +262,7 @@ public class RatingFeatureTests
         entry.Matches(new RatedRoom("a")).Should().BeTrue();
         entry.Matches(new PlainDevice("b")).Should().BeFalse();
 
-        entry.Factory(new RatedRoom("c"), new IotPushConfig()).Should().BeOfType<RatingFeature>();
+        entry.Factory(new RatedRoom("c"), new IotNativeConfig()).Should().BeOfType<RatingFeature>();
         RatingFeature.FeedbackReceived.Name.Should().Be("feedback-received");
         RatingFeature.FeedbackReceived.SchemaVersion.Should().Be("1.0");
     }

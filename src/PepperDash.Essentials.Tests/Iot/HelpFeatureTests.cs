@@ -25,8 +25,8 @@ internal sealed class HelpRoom : EssentialsDevice, IHasHelpRequests
 public class HelpFeatureTests
 {
     private const string Thing = "test-ggv2-company-device";
-    private const string EventTopic = "device-push/v1/" + Thing + "/evt/help/requested";
-    private const string CommandTopic = "device-push/v1/" + Thing + "/cmd/help/respond";
+    private const string EventTopic = "native-device/v1/" + Thing + "/evt/help/requested";
+    private const string CommandTopic = "native-device/v1/" + Thing + "/cmd/help/respond";
 
     private static readonly IotFeatureFactoryEntry Entry =
         new(typeof(IHasHelpRequests), HelpFeature.FeatureName, d => new HelpFeature(d), predicate: HelpFeature.Qualifies);

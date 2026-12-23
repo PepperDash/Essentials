@@ -9,8 +9,8 @@ using PepperDash.Essentials.Core.DeviceInfo;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// One device's entry under <c>devices.d{n}</c> of the <c>device-push</c> shadow, <c>n</c> being the device's
-/// position in the <c>iotpush</c> config's <c>features.comm-status.devices</c> (spec 0.4.0, <c>devices-state.json</c>). Null
+/// One device's entry under <c>devices.d{n}</c> of the <c>native-device</c> shadow, <c>n</c> being the device's
+/// position in the <c>iotnative</c> config's <c>features.comm-status.devices</c> (spec 0.4.0, <c>devices-state.json</c>). Null
 /// properties are left out.
 /// </summary>
 internal sealed class CommStatusEntry
@@ -83,7 +83,7 @@ internal sealed class CommStatusIdentity
 
 /// <summary>
 /// State feature <c>comm-status</c>: a device's communication status and identity, under <c>devices.d{n}</c> of the
-/// <c>device-push</c> shadow. Only the devices the <c>iotpush</c> config's <c>features.comm-status.devices</c> lists, in
+/// <c>native-device</c> shadow. Only the devices the <c>iotnative</c> config's <c>features.comm-status.devices</c> lists, in
 /// order: the first under <c>devices.d1</c>, up to <see cref="MaxDevices"/>. Each must have
 /// <see cref="ICommunicationMonitor"/> or <see cref="IOnline"/>; identity comes from <see cref="IDeviceInfoProvider"/>
 /// when the device has it.
@@ -113,7 +113,7 @@ internal sealed class CommStatusFeature : IotStateFeature<CommStatusEntry>
     /// <summary>
     /// The shadow the feature writes.
     /// </summary>
-    public static readonly IotShadow FeatureShadow = IotShadow.DevicePush;
+    public static readonly IotShadow FeatureShadow = IotShadow.NativeDevice;
 
     private readonly string _slot;
     private readonly string _deviceType;
@@ -154,7 +154,7 @@ internal sealed class CommStatusFeature : IotStateFeature<CommStatusEntry>
     /// The registry's factory: the feature for a device <c>features.comm-status.devices</c> lists, in its slot; null for any other
     /// device, which is then not reported.
     /// </summary>
-    public static CommStatusFeature Create(EssentialsDevice device, IotPushConfig config, string deviceType,
+    public static CommStatusFeature Create(EssentialsDevice device, IotNativeConfig config, string deviceType,
         Func<DateTime> utcNow = null)
     {
         var slot = SlotFor(config?.DevicesFor(FeatureName), device.Key);

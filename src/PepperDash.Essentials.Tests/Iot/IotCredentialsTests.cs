@@ -269,11 +269,11 @@ public class IotReloadTests : IDisposable
 {
     private readonly FakeBroker _broker = new();
     private readonly Secrets _store = new(rootCa: CaPem);
-    private readonly IotPushDevice _device;
+    private readonly IotNativeDevice _device;
 
     public IotReloadTests()
     {
-        _device = new IotPushDevice("iot", "AWS IoT", Direct(), () => null!, _broker.Create,
+        _device = new IotNativeDevice("iot", "AWS IoT", Direct(), () => null!, _broker.Create,
             (d, t) => Task.CompletedTask, _store.Read);
     }
 
@@ -353,11 +353,11 @@ public class IotReloadTests : IDisposable
 public class IotStatusTests : IDisposable
 {
     private readonly FakeBroker _broker = new();
-    private readonly List<IotPushDevice> _devices = new();
+    private readonly List<IotNativeDevice> _devices = new();
 
-    private IotPushDevice Make(IotPushConfig config)
+    private IotNativeDevice Make(IotNativeConfig config)
     {
-        var device = new IotPushDevice("iot", "AWS IoT", config, () => null!, _broker.Create,
+        var device = new IotNativeDevice("iot", "AWS IoT", config, () => null!, _broker.Create,
             (d, t) => Task.CompletedTask, new Secrets(rootCa: CaPem).Read);
         _devices.Add(device);
         return device;
@@ -416,7 +416,7 @@ public class IotStatusTests : IDisposable
     {
         var store = new Secrets(rootCa: CaPem);
         store.Values.Remove("iot.device.key");
-        var device = new IotPushDevice("iot", "AWS IoT", Direct(), () => null!, _broker.Create,
+        var device = new IotNativeDevice("iot", "AWS IoT", Direct(), () => null!, _broker.Create,
             (d, t) => Task.CompletedTask, store.Read);
         _devices.Add(device);
 
@@ -431,7 +431,7 @@ public class IotStatusTests : IDisposable
     {
         using var folder = new TempFolder();
         var certPath = folder.Write(Path.Combine("iot", "device.pem.crt"), CertificatePem);
-        var device = new IotPushDevice("iot", "AWS IoT", Direct(), () => folder.Path, _broker.Create,
+        var device = new IotNativeDevice("iot", "AWS IoT", Direct(), () => folder.Path, _broker.Create,
             (d, t) => Task.CompletedTask, new Secrets(rootCa: CaPem).Read);
         _devices.Add(device);
         _broker.Succeed();
@@ -448,7 +448,7 @@ public class IotStatusTests : IDisposable
         var config = Direct();
         config.Endpoint = null!;
 
-        Make(config).Status().Should().Contain("Endpoint:    not set: the iotpush config cannot be used");
+        Make(config).Status().Should().Contain("Endpoint:    not set: the iotnative config cannot be used");
     }
 
     [Fact]

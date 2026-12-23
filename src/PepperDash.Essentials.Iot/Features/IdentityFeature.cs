@@ -8,9 +8,9 @@ namespace PepperDash.Essentials.Iot;
 
 /// <summary>
 /// State feature <c>identity</c>: what the processor running the program reports about itself (serial number, MAC
-/// address, host name, IP address of its LAN adapter), at <c>reported.identity</c> of the <c>device-push</c> shadow
+/// address, host name, IP address of its LAN adapter), at <c>reported.identity</c> of the <c>native-device</c> shadow
 /// (spec <c>common.json</c> <c>deviceIdentity</c>). Lets Portal show the processor's address and identifiers for a device
-/// that is only pushed, with no polling.
+/// that is only native, with no polling.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -18,7 +18,7 @@ namespace PepperDash.Essentials.Iot;
 /// the feature needs no network event of its own.
 /// </para>
 /// <para>
-/// One fixed path on every processor (<see cref="EntryKey"/> is null), created only for the <c>iotpush</c> device.
+/// One fixed path on every processor (<see cref="EntryKey"/> is null), created only for the <c>iotnative</c> device.
 /// Self-contained: removing this file and its registry entry removes the feature.
 /// </para>
 /// </remarks>
@@ -31,11 +31,11 @@ internal sealed class IdentityFeature : IotStateFeature<CommStatusIdentity>
     /// <summary>
     /// The shadow the feature writes.
     /// </summary>
-    public static readonly IotShadow FeatureShadow = IotShadow.DevicePush;
+    public static readonly IotShadow FeatureShadow = IotShadow.NativeDevice;
 
     private readonly Func<DeviceInfo> _read;
 
-    /// <param name="device">The iotpush device.</param>
+    /// <param name="device">The iotnative device.</param>
     /// <param name="read">Reads the processor's identity. Defaults to the processor's LAN adapter and serial number.</param>
     public IdentityFeature(EssentialsDevice device, Func<DeviceInfo> read = null)
         : base(FeatureName, FeatureShadow, Section, device)
@@ -49,9 +49,9 @@ internal sealed class IdentityFeature : IotStateFeature<CommStatusIdentity>
     public override string EntryKey => null;
 
     /// <summary>
-    /// Only the iotpush device: the identity is the processor's.
+    /// Only the iotnative device: the identity is the processor's.
     /// </summary>
-    public static bool Qualifies(EssentialsDevice device) => device is IotPushDevice;
+    public static bool Qualifies(EssentialsDevice device) => device is IotNativeDevice;
 
     protected override void Start()
     {

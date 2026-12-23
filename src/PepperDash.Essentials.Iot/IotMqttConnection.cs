@@ -36,7 +36,7 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(30);
 
     private readonly IKeyed _log;
-    private readonly IotPushConfig _config;
+    private readonly IotNativeConfig _config;
     private readonly Func<string> _fileFolder;
     private readonly Func<IIotMqttClient> _createClient;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
@@ -111,9 +111,9 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     /// </summary>
     public string TargetDescription =>
         Endpoint?.Description
-        ?? (_config.IsDiscoveryMode ? $"{IotPushConfig.DiscoveryMode} via {IotDiscovery.Host(_config.Region)}" : "no endpoint");
+        ?? (_config.IsDiscoveryMode ? $"{IotNativeConfig.DiscoveryMode} via {IotDiscovery.Host(_config.Region)}" : "no endpoint");
 
-    /// <param name="log">Owner of the log lines, the <c>iotpush</c> device.</param>
+    /// <param name="log">Owner of the log lines, the <c>iotnative</c> device.</param>
     /// <param name="config">The device config.</param>
     /// <param name="fileFolder">The program's file folder, for a relative core CA file.</param>
     /// <param name="createClient">Makes the MQTT client for one attempt. Defaults to MQTTnet.</param>
@@ -122,7 +122,7 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
     /// <param name="discovery">Makes the Greengrass discovery request. Defaults to <see cref="IotDiscoveryHttpClient"/>.</param>
     public IotMqttConnection(
         IKeyed log,
-        IotPushConfig config,
+        IotNativeConfig config,
         Func<string> fileFolder,
         Func<IIotMqttClient> createClient = null,
         Func<TimeSpan, CancellationToken, Task> delay = null,
@@ -168,7 +168,7 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
             {
                 foreach (var problem in problems)
                     _log.LogError("IoT config: {problem}", problem);
-                _log.LogError("IoT not connecting: fix the iotpush config and restart the program");
+                _log.LogError("IoT not connecting: fix the iotnative config and restart the program");
                 return false;
             }
 
@@ -264,7 +264,7 @@ internal sealed class IotMqttConnection : IIotSink, IDisposable
             {
                 // Discovery mode: each endpoint's failure is already logged; this one is about the whole attempt.
                 _log.LogError("IoT connection to {endpoint} failed: {message}",
-                    _config.IsDiscoveryMode ? $"{IotPushConfig.DiscoveryMode} via {IotDiscovery.Host(_config.Region)}" : TargetDescription,
+                    _config.IsDiscoveryMode ? $"{IotNativeConfig.DiscoveryMode} via {IotDiscovery.Host(_config.Region)}" : TargetDescription,
                     (ex.InnerException ?? ex).Message);
             }
 

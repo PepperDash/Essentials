@@ -8,12 +8,12 @@ using static PepperDash.Essentials.Tests.Iot.IotConnectionTest;
 
 namespace PepperDash.Essentials.Tests.Iot;
 
-public class IotPushConfigTests
+public class IotNativeConfigTests
 {
     [Fact]
     public void Defaults_are_enabled_no_features_direct_mode_and_port_443()
     {
-        var config = new JObject { ["thingName"] = ThingName }.ToObject<IotPushConfig>()!;
+        var config = new JObject { ["thingName"] = ThingName }.ToObject<IotNativeConfig>()!;
 
         config.Enabled.Should().BeTrue();
         config.Features.Should().BeEmpty();
@@ -29,7 +29,7 @@ public class IotPushConfigTests
             ""thingName"": ""{ThingName}"",
             ""mode"": ""direct"",
             ""endpoint"": ""{Endpoint}""
-        }}").ToObject<IotPushConfig>()!;
+        }}").ToObject<IotNativeConfig>()!;
 
         config.ThingName.Should().Be(ThingName);
         config.IsDirectMode.Should().BeTrue();
@@ -46,7 +46,7 @@ public class IotPushConfigTests
             ""coreHost"": ""{CoreHost}"",
             ""corePort"": 8883,
             ""coreCaFile"": ""iot/core-ca.pem""
-        }}").ToObject<IotPushConfig>()!;
+        }}").ToObject<IotNativeConfig>()!;
 
         config.IsCoreMode.Should().BeTrue();
         config.CoreHost.Should().Be(CoreHost);
@@ -149,7 +149,7 @@ public class IotPushConfigTests
             ""thingName"": ""{ThingName}"",
             ""mode"": ""Discovery"",
             ""region"": ""us-east-1""
-        }}").ToObject<IotPushConfig>()!;
+        }}").ToObject<IotNativeConfig>()!;
 
         config.IsDiscoveryMode.Should().BeTrue();
         config.IsDirectMode.Should().BeFalse();
@@ -207,7 +207,7 @@ public class IotPushConfigTests
     [Fact]
     public void Config_has_no_certificate_key_or_root_ca_setting()
     {
-        var names = typeof(IotPushConfig).GetProperties()
+        var names = typeof(IotNativeConfig).GetProperties()
             .Select(p => p.GetCustomAttributes(typeof(Newtonsoft.Json.JsonPropertyAttribute), false)
                 .Cast<Newtonsoft.Json.JsonPropertyAttribute>().FirstOrDefault()?.PropertyName ?? p.Name)
             .ToList();
@@ -232,7 +232,7 @@ public class IotPushConfigTests
         var emptyStore = new Secrets();
         emptyStore.Values.Clear();
 
-        var device = new IotPushDevice("iot", "AWS IoT", properties.ToObject<IotPushConfig>()!, () => null!,
+        var device = new IotNativeDevice("iot", "AWS IoT", properties.ToObject<IotNativeConfig>()!, () => null!,
             broker.Create, (d, t) => Task.CompletedTask, emptyStore.Read);
 
         device.StartConnection().Should().BeFalse();
@@ -247,7 +247,7 @@ public class IotPushConfigTests
         var config = JObject.Parse(@"{ ""enabled"": false, ""features"": {
             ""comm-status"": { ""devices"": [ ""display-1"", ""codec-1"" ] },
             ""rating"": { ""devices"": [ ""room-1"" ] },
-            ""debug-level"": {} } }").ToObject<IotPushConfig>()!;
+            ""debug-level"": {} } }").ToObject<IotNativeConfig>()!;
 
         config.Enabled.Should().BeFalse();
         config.FeatureNames().Should().Equal("comm-status", "rating", "debug-level");
@@ -260,45 +260,45 @@ public class IotPushConfigTests
     }
 
     [Fact]
-    public void Factory_builds_a_disabled_iotpush_device_from_enabled_false_alone()
+    public void Factory_builds_a_disabled_iotnative_device_from_enabled_false_alone()
     {
-        var device = new IotPushDeviceFactory().BuildDevice(new DeviceConfig
+        var device = new IotNativeDeviceFactory().BuildDevice(new DeviceConfig
         {
             Key = "iot",
             Name = "AWS IoT",
-            Type = "iotpush",
+            Type = "iotnative",
             Properties = JObject.Parse(@"{ ""enabled"": false }"),
         });
 
-        device.Should().BeOfType<IotPushDevice>().Which.Enabled.Should().BeFalse();
+        device.Should().BeOfType<IotNativeDevice>().Which.Enabled.Should().BeFalse();
     }
 
     [Fact]
-    public void Factory_builds_the_iotpush_device_from_properties()
+    public void Factory_builds_the_iotnative_device_from_properties()
     {
-        var factory = new IotPushDeviceFactory();
-        factory.TypeNames.Should().Equal("iotpush");
+        var factory = new IotNativeDeviceFactory();
+        factory.TypeNames.Should().Equal("iotnative");
 
         var device = factory.BuildDevice(new DeviceConfig
         {
             Key = "iot",
             Name = "AWS IoT",
-            Type = "iotpush",
+            Type = "iotnative",
             Properties = JObject.FromObject(Direct()),
         });
 
-        device.Should().BeOfType<IotPushDevice>();
-        var iot = (IotPushDevice)device;
+        device.Should().BeOfType<IotNativeDevice>();
+        var iot = (IotNativeDevice)device;
         iot.Key.Should().Be("iot");
         iot.ThingName.Should().Be(ThingName);
         iot.IsConnected.Should().BeFalse();
-        iot.Should().BeAssignableTo<Core.DeviceTypeInterfaces.IIotPushController>();
+        iot.Should().BeAssignableTo<Core.DeviceTypeInterfaces.IIotNativeController>();
     }
 
     private const string PemBody = "c2VjcmV0LWtleS1ib2R5";
     private const string Pem = "-----BEGIN RSA PRIVATE KEY-----\n" + PemBody + "\n-----END RSA PRIVATE KEY-----";
 
-    private static IotPushConfig Parse(JObject properties) => properties.ToObject<IotPushConfig>()!;
+    private static IotNativeConfig Parse(JObject properties) => properties.ToObject<IotNativeConfig>()!;
 
     private static JObject DirectJson() => JObject.Parse($@"{{
         ""thingName"": ""{ThingName}"",
@@ -395,21 +395,21 @@ public class IotPushConfigTests
 }
 
 /// <summary>
-/// A certificate or key left in the iotpush config stops the connection until it is removed, and is never logged.
+/// A certificate or key left in the iotnative config stops the connection until it is removed, and is never logged.
 /// </summary>
 public class IotConfigCertificateTests : IDisposable
 {
     private readonly FakeBroker _broker = new();
-    private readonly List<IotPushDevice> _devices = new();
+    private readonly List<IotNativeDevice> _devices = new();
 
     public void Dispose()
     {
         foreach (var device in _devices) device.StopConnection();
     }
 
-    private IotPushDevice Build(JObject properties)
+    private IotNativeDevice Build(JObject properties)
     {
-        var device = new IotPushDevice("iot", "AWS IoT", properties.ToObject<IotPushConfig>()!, () => null!,
+        var device = new IotNativeDevice("iot", "AWS IoT", properties.ToObject<IotNativeConfig>()!, () => null!,
             _broker.Create, (d, t) => Task.CompletedTask, new Secrets(rootCa: CaPem).Read);
         _devices.Add(device);
         return device;
@@ -440,7 +440,7 @@ public class IotConfigCertificateTests : IDisposable
         device.StartConnection().Should().BeFalse();
 
         var status = device.Status();
-        status.Should().Contain("Thing:       not shown: the iotpush config holds a certificate or key")
+        status.Should().Contain("Thing:       not shown: the iotnative config holds a certificate or key")
             .And.Contain("Mode:        not valid").And.NotContain("BEGIN").And.NotContain(PrivateKeyPem.Split('\n')[1]);
     }
 
@@ -456,7 +456,7 @@ public class IotConfigCertificateTests : IDisposable
 }
 
 /// <summary>
-/// A key pasted into the iotpush config never reaches the log, even from the subscriptions made before any connection.
+/// A key pasted into the iotnative config never reaches the log, even from the subscriptions made before any connection.
 /// </summary>
 // Serialized with the other tests that replace the global logger.
 [Collection(GlobalRoutingStateCollection.Name)]
@@ -469,7 +469,7 @@ public sealed class IotConfigCertificateLogTests : IDisposable
     }
 
     private readonly CaptureSink _log = new();
-    private IotPushDevice? _device;
+    private IotNativeDevice? _device;
 
     public IotConfigCertificateLogTests()
     {
@@ -490,7 +490,7 @@ public sealed class IotConfigCertificateLogTests : IDisposable
         properties["thingName"] = PrivateKeyPem;
         properties["features"] = new JObject { ["rating"] = new JObject { ["devices"] = new JArray("room-1") } };
 
-        _device = new IotPushDevice("iot", "AWS IoT", properties.ToObject<IotPushConfig>()!, () => null!,
+        _device = new IotNativeDevice("iot", "AWS IoT", properties.ToObject<IotNativeConfig>()!, () => null!,
             new FakeBroker().Create, (d, t) => Task.CompletedTask, new Secrets(rootCa: CaPem).Read);
         _device.StartConnection().Should().BeFalse();
         _device.Status();

@@ -50,7 +50,7 @@ public class IotMqttConnectionTests : IDisposable
     private DateTime _now = new(2026, 12, 2, 12, 0, 0, DateTimeKind.Utc);
     private readonly IotCredentials _credentials = Credentials(rootCa: CaPem);
 
-    private IotMqttConnection Make(IotPushConfig? config = null, string? folder = null)
+    private IotMqttConnection Make(IotNativeConfig? config = null, string? folder = null)
     {
         var connection = new IotMqttConnection(
             new LogOwner(),
@@ -281,7 +281,7 @@ public class IotMqttConnectionTests : IDisposable
         _broker.Clients.Should().ContainSingle();
     }
 
-    private static string Delta => $"$aws/things/{ThingName}/shadow/name/device-push/update/delta";
+    private static string Delta => $"$aws/things/{ThingName}/shadow/name/native-device/update/delta";
 
     [Fact]
     public void Subscribes_before_connected_is_raised_and_again_at_every_connect()
@@ -401,14 +401,14 @@ public class IotMqttConnectionTests : IDisposable
     }
 }
 
-public class IotPushDeviceTests : IDisposable
+public class IotNativeDeviceTests : IDisposable
 {
     private readonly FakeBroker _broker = new();
-    private readonly IotPushDevice _device;
+    private readonly IotNativeDevice _device;
 
-    public IotPushDeviceTests()
+    public IotNativeDeviceTests()
     {
-        _device = new IotPushDevice("iot", "AWS IoT", Direct(), () => null!, _broker.Create,
+        _device = new IotNativeDevice("iot", "AWS IoT", Direct(), () => null!, _broker.Create,
             (d, t) => Task.CompletedTask, new Secrets(rootCa: CaPem).Read);
     }
 
@@ -454,7 +454,7 @@ public class IotPushDeviceTests : IDisposable
     public void Is_the_sink_the_feature_controller_reports_through()
     {
         ((IIotSink)_device).ThingName.Should().Be(ThingName);
-        _device.Should().BeAssignableTo<Core.DeviceTypeInterfaces.IIotPushController>();
+        _device.Should().BeAssignableTo<Core.DeviceTypeInterfaces.IIotNativeController>();
         _device.Should().BeAssignableTo<EssentialsDevice>();
     }
 
@@ -465,10 +465,10 @@ public class IotPushDeviceTests : IDisposable
         _device.StartConnection();
         WaitUntil(() => _device.IsConnected, "connect");
 
-        ((IIotSink)_device).Publish($"$aws/things/{ThingName}/shadow/name/device-push/update", "{\"state\":{}}", 1);
+        ((IIotSink)_device).Publish($"$aws/things/{ThingName}/shadow/name/native-device/update", "{\"state\":{}}", 1);
 
         // The get at connect (for the switched-off comm-status section) may also be there.
-        WaitUntil(() => _broker.Published.Any(p => p.Topic == $"$aws/things/{ThingName}/shadow/name/device-push/update"),
+        WaitUntil(() => _broker.Published.Any(p => p.Topic == $"$aws/things/{ThingName}/shadow/name/native-device/update"),
             "publish");
     }
 }

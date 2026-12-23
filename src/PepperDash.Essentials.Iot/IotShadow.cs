@@ -10,24 +10,24 @@ namespace PepperDash.Essentials.Iot;
 /// with the feature that needs it and its entry in the Essentials IoT MQTT API spec, in the same PR.
 /// </summary>
 /// <remarks>
-/// Naming rule: a feature's shadow is <c>device-push-{feature}</c>. When one feature's data can outgrow the 8 KB
-/// shadow limit, the feature is declared as paged and its extra pages are <c>device-push-{feature}-2</c>,
-/// <c>device-push-{feature}-3</c> and so on, each listed here; no other feature writes them. (Paging is not built yet:
+/// Naming rule: a feature's shadow is <c>native-device-{feature}</c>. When one feature's data can outgrow the 8 KB
+/// shadow limit, the feature is declared as paged and its extra pages are <c>native-device-{feature}-2</c>,
+/// <c>native-device-{feature}-3</c> and so on, each listed here; no other feature writes them. (Paging is not built yet:
 /// no feature needs it.) Portal keeps a matching list, so adding a shadow is a change on both sides.
-/// <c>device-push</c>, the first shadow, keeps its name: it holds <c>comm-status</c> and
+/// <c>native-device</c>, the first shadow, keeps its name: it holds <c>comm-status</c> and
 /// <c>debug-level</c>.
 /// </remarks>
 internal sealed class IotShadow
 {
     /// <summary>
-    /// <c>device-push</c>: device comm status and identity (see the MQTT API spec).
+    /// <c>native-device</c>: device comm status and identity (see the MQTT API spec).
     /// </summary>
-    public static readonly IotShadow DevicePush = new IotShadow("device-push");
+    public static readonly IotShadow NativeDevice = new IotShadow("native-device");
 
     /// <summary>
     /// Every shadow the framework may build a topic for.
     /// </summary>
-    public static IReadOnlyList<IotShadow> All { get; } = new[] { DevicePush };
+    public static IReadOnlyList<IotShadow> All { get; } = new[] { NativeDevice };
 
     /// <summary>
     /// The shadow name, the topic segment after <c>shadow/name/</c>.
@@ -109,19 +109,19 @@ internal static class IotTopics
     }
 
     /// <summary>
-    /// <c>device-push/v1/{thing}/evt/{feature}/{event}</c>.
+    /// <c>native-device/v1/{thing}/evt/{feature}/{event}</c>.
     /// </summary>
     public static string Event(string thingName, string feature, string eventName) =>
-        $"device-push/v1/{thingName}/evt/{feature}/{eventName}";
+        $"native-device/v1/{thingName}/evt/{feature}/{eventName}";
 
     /// <summary>
-    /// <c>device-push/v1/{thing}/cmd/{feature}/{command}</c>: where the cloud sends a command. The processor subscribes.
+    /// <c>native-device/v1/{thing}/cmd/{feature}/{command}</c>: where the cloud sends a command. The processor subscribes.
     /// </summary>
     public static string Command(string thingName, string feature, string command) =>
-        $"device-push/v1/{thingName}/cmd/{feature}/{command}";
+        $"native-device/v1/{thingName}/cmd/{feature}/{command}";
 
     /// <summary>
-    /// <c>device-push/v1/{thing}/cmd/{feature}/{command}/accepted</c> or <c>.../rejected</c>: where the processor
+    /// <c>native-device/v1/{thing}/cmd/{feature}/{command}/accepted</c> or <c>.../rejected</c>: where the processor
     /// answers a command.
     /// </summary>
     public static string CommandReply(string thingName, string feature, string command, bool accepted) =>
@@ -165,12 +165,12 @@ internal static class IotTopics
     }
 
     /// <summary>
-    /// The segments after <c>device-push/v1/{thing}/{kind}/</c> when the first is one of <paramref name="featureKeys"/>
+    /// The segments after <c>native-device/v1/{thing}/{kind}/</c> when the first is one of <paramref name="featureKeys"/>
     /// and every one is a valid name (so no wildcard); otherwise null.
     /// </summary>
     private static string[] FeatureTopicParts(string thingName, string topic, string kind, ICollection<string> featureKeys)
     {
-        var prefix = $"device-push/v1/{thingName}/{kind}/";
+        var prefix = $"native-device/v1/{thingName}/{kind}/";
         if (featureKeys == null || !topic.StartsWith(prefix, StringComparison.Ordinal)) return null;
 
         var parts = topic.Substring(prefix.Length).Split('/');

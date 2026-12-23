@@ -14,7 +14,7 @@ internal sealed class IotEndpoint
     public const string DirectAlpn = "x-amzn-mqtt-ca";
 
     /// <summary>
-    /// The <see cref="IotPushConfig.Mode"/> this endpoint is for, in lower case.
+    /// The <see cref="IotNativeConfig.Mode"/> this endpoint is for, in lower case.
     /// </summary>
     public string Mode { get; }
 
@@ -29,7 +29,7 @@ internal sealed class IotEndpoint
 
     /// <summary>
     /// discovery: the core CA(s) discovery returned for this endpoint, as PEM. Null for direct and core, whose server
-    /// CA comes from <see cref="ServerCaPem(IotPushConfig, string, string)"/>.
+    /// CA comes from <see cref="ServerCaPem(IotNativeConfig, string, string)"/>.
     /// </summary>
     public string DiscoveredCaPem { get; }
 
@@ -57,23 +57,23 @@ internal sealed class IotEndpoint
     /// One core broker endpoint from Greengrass discovery, with the CA(s) of its core's group. No ALPN.
     /// </summary>
     public static IotEndpoint Discovered(string host, int port, string caPem, int caCount) =>
-        new IotEndpoint(IotPushConfig.DiscoveryMode, host, port, null, caPem, caCount);
+        new IotEndpoint(IotNativeConfig.DiscoveryMode, host, port, null, caPem, caCount);
 
     /// <summary>
-    /// The endpoint for a direct or core config that passed <see cref="IotPushConfig.Validate"/>. A discovery config
+    /// The endpoint for a direct or core config that passed <see cref="IotNativeConfig.Validate"/>. A discovery config
     /// has none until discovery answers (<see cref="IotDiscovery"/>).
     /// </summary>
-    public static IotEndpoint From(IotPushConfig config)
+    public static IotEndpoint From(IotNativeConfig config)
     {
         if (config == null) throw new ArgumentNullException(nameof(config));
 
-        if (config.IsDirectMode) return new IotEndpoint(IotPushConfig.DirectMode, config.Endpoint, IotPushConfig.DefaultPort, DirectAlpn);
-        if (config.IsCoreMode) return new IotEndpoint(IotPushConfig.CoreMode, config.CoreHost, config.CorePort, null);
+        if (config.IsDirectMode) return new IotEndpoint(IotNativeConfig.DirectMode, config.Endpoint, IotNativeConfig.DefaultPort, DirectAlpn);
+        if (config.IsCoreMode) return new IotEndpoint(IotNativeConfig.CoreMode, config.CoreHost, config.CorePort, null);
         if (config.IsDiscoveryMode)
             throw new InvalidOperationException("mode discovery has no fixed endpoint: it comes from Greengrass discovery");
 
         throw new InvalidOperationException(
-            $"mode '{config.Mode}' is not '{IotPushConfig.DirectMode}', '{IotPushConfig.DiscoveryMode}' or '{IotPushConfig.CoreMode}'");
+            $"mode '{config.Mode}' is not '{IotNativeConfig.DirectMode}', '{IotNativeConfig.DiscoveryMode}' or '{IotNativeConfig.CoreMode}'");
     }
 
     /// <summary>
@@ -83,8 +83,8 @@ internal sealed class IotEndpoint
     /// </summary>
     /// <param name="config">The device config.</param>
     /// <param name="rootCaPem">The root CA from the secret store, or null.</param>
-    /// <param name="fileFolder">The program's file folder, for a relative <see cref="IotPushConfig.CoreCaFile"/>.</param>
-    public static string ServerCaPem(IotPushConfig config, string rootCaPem, string fileFolder)
+    /// <param name="fileFolder">The program's file folder, for a relative <see cref="IotNativeConfig.CoreCaFile"/>.</param>
+    public static string ServerCaPem(IotNativeConfig config, string rootCaPem, string fileFolder)
     {
         if (config.IsDirectMode)
             return string.IsNullOrWhiteSpace(rootCaPem) ? null : rootCaPem;

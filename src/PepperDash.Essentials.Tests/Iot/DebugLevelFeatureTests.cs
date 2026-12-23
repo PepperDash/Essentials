@@ -12,7 +12,7 @@ using Debug = PepperDash.Core.Debug;
 namespace PepperDash.Essentials.Tests.Iot;
 
 /// <summary>
-/// The <c>debug-level</c> desired feature: Portal writes <c>desired.debug.level</c> in the device-push shadow, one
+/// The <c>debug-level</c> desired feature: Portal writes <c>desired.debug.level</c> in the native-device shadow, one
 /// fixed path on every processor; the processor applies only an Essentials debug level, by its exact name, logs the
 /// change and reports the level it now has at <c>reported.debug.level</c>.
 /// </summary>
@@ -28,7 +28,7 @@ public sealed class DebugLevelFeatureTests : IDisposable
 
     private readonly CaptureSink _log = new();
     private readonly FakeSink _sink = new();
-    private readonly IotPushDevice _iot;
+    private readonly IotNativeDevice _iot;
     private readonly IotFeatureController _controller;
     private readonly List<LogEventLevel> _set = new();
     private LogEventLevel _level = LogEventLevel.Information;
@@ -38,7 +38,7 @@ public sealed class DebugLevelFeatureTests : IDisposable
         Debug.UpdateLoggerConfiguration(new LoggerConfiguration().MinimumLevel.Verbose().Enrich.FromLogContext()
             .WriteTo.Sink(_log));
 
-        _iot = new IotPushDevice("iot", "AWS IoT", Direct(), () => null!, new FakeBroker().Create,
+        _iot = new IotNativeDevice("iot", "AWS IoT", Direct(), () => null!, new FakeBroker().Create,
             (d, t) => Task.CompletedTask, new Secrets().Read);
         _controller = IotTest.Controller(_sink, new[] { IotTest.Config("iot", null) }, new[] { Entry() });
         _controller.AddFeaturesForDevice(_iot);
@@ -51,7 +51,7 @@ public sealed class DebugLevelFeatureTests : IDisposable
     }
 
     private IotFeatureFactoryEntry Entry() => new(
-        typeof(IotPushDevice),
+        typeof(IotNativeDevice),
         DebugLevelFeature.FeatureName,
         d => new DebugLevelFeature(d, () => _level, level =>
         {
@@ -82,9 +82,9 @@ public sealed class DebugLevelFeatureTests : IDisposable
     }
 
     [Fact]
-    public void ThePath_DoesNotDependOnTheIotpushDevicesKey()
+    public void ThePath_DoesNotDependOnTheIotnativeDevicesKey()
     {
-        var iot = new IotPushDevice("processor-iot", "AWS IoT", Direct(), () => null!, new FakeBroker().Create,
+        var iot = new IotNativeDevice("processor-iot", "AWS IoT", Direct(), () => null!, new FakeBroker().Create,
             (d, t) => Task.CompletedTask, new Secrets().Read);
         var sink = new FakeSink();
         var controller = IotTest.Controller(sink, new[] { IotTest.Config("processor-iot", null) }, new[] { Entry() });
@@ -101,7 +101,7 @@ public sealed class DebugLevelFeatureTests : IDisposable
     }
 
     [Fact]
-    public void AtConnect_AnEntryInTheOldShape_KeyedByTheIotpushDevice_IsDeletedWithANull()
+    public void AtConnect_AnEntryInTheOldShape_KeyedByTheIotnativeDevice_IsDeletedWithANull()
     {
         ConnectAndClear();
 
@@ -199,7 +199,7 @@ public sealed class DebugLevelFeatureTests : IDisposable
     }
 
     [Fact]
-    public void ADesiredLevelInTheOldShape_KeyedByTheIotpushDevice_ChangesNothing()
+    public void ADesiredLevelInTheOldShape_KeyedByTheIotnativeDevice_ChangesNothing()
     {
         ConnectAndClear();
 
@@ -247,7 +247,7 @@ public sealed class DebugLevelFeatureTests : IDisposable
     }
 
     [Fact]
-    public void OnlyTheIotpushDevice_GetsTheFeature()
+    public void OnlyTheIotnativeDevice_GetsTheFeature()
     {
         var entry = Entry();
 
@@ -262,7 +262,7 @@ public sealed class DebugLevelFeatureTests : IDisposable
         var feature = new DebugLevelFeature(_iot);
         var sink = new FakeSink();
         var controller = IotTest.Controller(sink, new[] { IotTest.Config("iot", null) },
-            new[] { new IotFeatureFactoryEntry(typeof(IotPushDevice), DebugLevelFeature.FeatureName, d => feature,
+            new[] { new IotFeatureFactoryEntry(typeof(IotNativeDevice), DebugLevelFeature.FeatureName, d => feature,
                 shadow: DebugLevelFeature.FeatureShadow, sectionKey: DebugLevelFeature.Section) });
         controller.AddFeaturesForDevice(_iot);
 
@@ -273,12 +273,12 @@ public sealed class DebugLevelFeatureTests : IDisposable
     }
 
     [Fact]
-    public void TheShippedRegistry_HasDebugLevel_ForTheIotpushDevice_InDevicePushDebug()
+    public void TheShippedRegistry_HasDebugLevel_ForTheIotnativeDevice_InNativeDeviceDebug()
     {
         var entry = IotFeatureFactoryRegistry.Entries.Should()
             .ContainSingle(e => e.FeatureKey == "debug-level").Subject;
 
-        entry.Shadow.Should().BeSameAs(IotShadow.DevicePush);
+        entry.Shadow.Should().BeSameAs(IotShadow.NativeDevice);
         entry.SectionKey.Should().Be("debug");
         entry.Matches(_iot).Should().BeTrue();
         entry.Matches(new PlainDevice("display-1")).Should().BeFalse();

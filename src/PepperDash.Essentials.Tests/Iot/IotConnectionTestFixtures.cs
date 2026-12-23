@@ -177,7 +177,7 @@ internal static class IotConnectionTest
     public static string PrivateKeyPem => DeviceCert.Value.Key;
     public static string CaPem => CaCert.Value.Cert;
 
-    public static IotPushConfig Direct() => new()
+    public static IotNativeConfig Direct() => new()
     {
         ThingName = ThingName,
         Mode = "direct",
@@ -213,7 +213,7 @@ internal static class IotConnectionTest
         }
     }
 
-    public static IotPushConfig ViaDiscovery() => new()
+    public static IotNativeConfig ViaDiscovery() => new()
     {
         ThingName = ThingName,
         Mode = "discovery",
@@ -256,7 +256,7 @@ internal static class IotConnectionTest
     /// <summary>A second core CA: a second CA in the same group, or the CA after the core's CA changed.</summary>
     public static string CoreCa2Pem => CoreCa2.Value;
 
-    public static IotPushConfig ViaCore(string coreCaFile, int port = 443) => new()
+    public static IotNativeConfig ViaCore(string coreCaFile, int port = 443) => new()
     {
         ThingName = ThingName,
         Mode = "core",

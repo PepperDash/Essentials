@@ -4,7 +4,7 @@ Sends what Essentials knows to AWS IoT, and takes settings and messages back, ov
 through a site Greengrass core. Portal reads and writes the other side. The message contract (every topic, shadow and
 payload) is the Essentials IoT MQTT API in [`docs/mqtt-api/`](docs/mqtt-api/README.md).
 
-Nothing here runs unless the program's configuration has an `iotpush` device. A program without one behaves exactly as
+Nothing here runs unless the program's configuration has an `iotnative` device. A program without one behaves exactly as
 before.
 
 ## Who does what
@@ -16,7 +16,7 @@ before.
   their device (for example `ICommunicationMonitor`, `IHasSessionFeedback`, `IHasHelpRequests`) or call its methods.
   The framework reports the devices the configuration lists for a feature, when they implement its interface, and does
   the rest.
-- **The program's configuration** is the one place that chooses what is reported: the `iotpush` device's `features`
+- **The program's configuration** is the one place that chooses what is reported: the `iotnative` device's `features`
   names each feature to switch on and, for a device-level feature, the device keys it reports. Nothing is reported by
   default, and device configs need no IoT setting.
 
@@ -40,8 +40,8 @@ commands), and the reason is logged.
 | Feature | Device interface | The device does |
 |---|---|---|
 | `comm-status` | `ICommunicationMonitor` or `IOnline`; identity from `IDeviceInfoProvider` | Nothing new: devices that already have a communication monitor are reported when listed in `features.comm-status.devices` |
-| `debug-level` | (the `iotpush` device itself) | Nothing: the console debug level is set from the cloud |
-| `identity` | (the `iotpush` device itself) | Nothing: the processor's serial number, MAC address, host name and IP address are reported at every connect |
+| `debug-level` | (the `iotnative` device itself) | Nothing: the console debug level is set from the cloud |
+| `identity` | (the `iotnative` device itself) | Nothing: the processor's serial number, MAC address, host name and IP address are reported at every connect |
 | `rating` | `IHasSessionFeedback` | Raise `SessionFeedbackReceived` with a `SessionFeedbackEventArgs` for each rating |
 | `help` | `IHasHelpRequests` | Expose `public HelpRequestChannel HelpRequests { get; } = new HelpRequestChannel();`. The panel calls `HelpRequests.SendRequest(message, user)` when someone asks for help, and subscribes to `HelpRequests.ResponseReceived` to show the answer. The IoT feature subscribes to `HelpRequests.Requested` and calls `HelpRequests.ReceiveResponse(...)` when an answer arrives |
 
@@ -57,7 +57,7 @@ commands, to try `rating` and `help` without a panel.
    left out of what is sent.
 3. **Write the feature class** in `Features/`:
    - State or desired: pick the shadow from `IotShadow` and a section key the feature owns alone. A new shadow is named
-     `device-push-{feature}` and added to `IotShadow.All` (see the naming rule in `IotShadow`). Override `EntryKey` if
+     `native-device-{feature}` and added to `IotShadow.All` (see the naming rule in `IotShadow`). Override `EntryKey` if
      the entry must sit at a fixed path on every processor (as `comm-status` uses slots `d1` to `d16`).
    - Event: declare each event as a static `IotEventDefinition<TData>(name, "1.0", validate)`.
    - Command: declare each command as a static `IotCommandDefinition<TData>(name, "1.0", validate)` and add it in the
@@ -77,8 +77,8 @@ Storing and showing the data is Portal's side.
 
 ## Configuration
 
-One `iotpush` device per program. Its `mode` says where the processor connects. The thing name (also the MQTT client
-id) is given by Portal when push is set up for the processor.
+One `iotnative` device per program. Its `mode` says where the processor connects. The thing name (also the MQTT client
+id) is given by Portal when Native Device is set up for the processor.
 
 **Direct to AWS IoT Core**, no core. Port 443, ALPN `x-amzn-mqtt-ca`.
 
@@ -86,7 +86,7 @@ id) is given by Portal when push is set up for the processor.
 {
     "key": "iot",
     "name": "AWS IoT",
-    "type": "iotpush",
+    "type": "iotnative",
     "group": "iot",
     "properties": {
         "enabled": true,
@@ -114,7 +114,7 @@ device of the core, and the thing's policy must allow `greengrass:Discover`.
 {
     "key": "iot",
     "name": "AWS IoT",
-    "type": "iotpush",
+    "type": "iotnative",
     "group": "iot",
     "properties": {
         "enabled": true,
@@ -138,7 +138,7 @@ broker certificate, relative to the program folder unless rooted). The processor
 core's CA changes the file must be replaced by hand. Where the processor can reach the internet, use `discovery`, the
 normal setting when there is a core.
 
-**Choosing what is reported.** The `iotpush` device's `features` is the one place that says what is reported, and
+**Choosing what is reported.** The `iotnative` device's `features` is the one place that says what is reported, and
 nothing is reported unless it is named there. `enabled` false turns all of it off. Device configs and plugins need no
 IoT setting.
 
@@ -149,7 +149,7 @@ IoT setting.
 - A listed key with no such device, or a listed device without the feature's interface, is logged as a warning once
   all devices are loaded, and skipped. An unknown feature key is logged and ignored.
 
-`comm-status` keeps the order of its `devices`: the first in slot `devices.d1` of the `device-push` shadow, up to
+`comm-status` keeps the order of its `devices`: the first in slot `devices.d1` of the `native-device` shadow, up to
 `devices.d16`. A key listed twice is logged, and the slots of skipped keys stay empty.
 
 ## Certificates
@@ -163,7 +163,7 @@ encrypted secret store, never in config or a plain file.
    `/user/program<N>/iot/AmazonRootCA1.pem`. (They can be stored as secrets instead: `iot.device.cert`, `iot.rootca`.)
 3. Run `iotreload` (administrator) or restart the program.
 
-A `certificate`, `privateKey` or `rootCa` property, or anything that looks like PEM, in the `iotpush` config is a
+A `certificate`, `privateKey` or `rootCa` property, or anything that looks like PEM, in the `iotnative` config is a
 configuration error: it is logged by property name, never by value, and nothing connects until it is removed.
 
 ## Console commands

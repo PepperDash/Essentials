@@ -33,9 +33,9 @@ To build against another checkout, add `-p:EssentialsSrc=/path/to/Essentials/src
 
 ## Load
 
-1. Load Essentials with a working `iotpush` device (see `src/PepperDash.Essentials.Iot/README.md`).
+1. Load Essentials with a working `iotnative` device (see `src/PepperDash.Essentials.Iot/README.md`).
 2. Copy `epi-mock-room.4Series.dll` to `/user/program<N>/plugins/`.
-3. Add a mock room to the config, and list it for the features in the `iotpush` device's `features` (a feature or
+3. Add a mock room to the config, and list it for the features in the `iotnative` device's `features` (a feature or
    device not named there is not reported):
 
 ```json
@@ -77,10 +77,10 @@ accepted and rejected.
 
 Use the AWS IoT console's **MQTT test client**, in the account and region the processor connects to.
 
-1. Subscribe to `device-push/v1/<thingName>/evt/#` and `device-push/v1/<thingName>/cmd/#`.
+1. Subscribe to `native-device/v1/<thingName>/evt/#` and `native-device/v1/<thingName>/cmd/#`.
 2. `mockrate room-1 up` and `mockhelp room-1 hello`: one message each arrives, on `.../evt/rating/feedback-received`
    and `.../evt/help/requested`. Note the `requestId` of the help request.
-3. Publish to `device-push/v1/<thingName>/cmd/help/respond` (use a new UUID for `messageId` each time; a repeated one is
+3. Publish to `native-device/v1/<thingName>/cmd/help/respond` (use a new UUID for `messageId` each time; a repeated one is
    ignored):
 
 ```json

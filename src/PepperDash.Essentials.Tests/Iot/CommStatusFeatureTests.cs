@@ -91,8 +91,8 @@ internal sealed class OnlineOnlyDevice : EssentialsDevice, IOnline
 }
 
 /// <summary>
-/// The <c>comm-status</c> feature: the devices the iotpush config's <c>features.comm-status.devices</c> lists, each under
-/// <c>devices.d{n}</c> of the device-push shadow by its position, changes only, and a slot no longer held deleted
+/// The <c>comm-status</c> feature: the devices the iotnative config's <c>features.comm-status.devices</c> lists, each under
+/// <c>devices.d{n}</c> of the native-device shadow by its position, changes only, and a slot no longer held deleted
 /// with a null at connect.
 /// </summary>
 // Serialized with the other tests that replace the global logger.
@@ -125,7 +125,7 @@ public sealed class CommStatusFeatureTests : IDisposable
         sectionKey: CommStatusFeature.Section,
         afterAllDevices: CommStatusFeature.Review);
 
-    private static IotPushConfig Listing(IEnumerable<string> keys) =>
+    private static IotNativeConfig Listing(IEnumerable<string> keys) =>
         IotTest.Features(new[] { CommStatusFeature.FeatureName }, keys);
 
     /// <summary>
@@ -139,7 +139,7 @@ public sealed class CommStatusFeatureTests : IDisposable
         var list = devices.ToList();
         var sink = new FakeSink();
         var config = features != null && !features.Any()
-            ? new IotPushConfig()
+            ? new IotNativeConfig()
             : Listing(listed ?? list.Select(d => d.Key));
         var controller = IotTest.Controller(sink, list.Select(d => IotTest.Config(d.Key, iot)), new[] { Entry() },
             config: config);
@@ -639,14 +639,14 @@ public sealed class CommStatusFeatureTests : IDisposable
     }
 
     [Fact]
-    public void TheIotpushDevice_HandsItsCommStatusDevicesToTheShippedFeature()
+    public void TheIotnativeDevice_HandsItsCommStatusDevicesToTheShippedFeature()
     {
         var config = Direct();
         config.Features = new Dictionary<string, IotFeatureSettings>
         {
             [CommStatusFeature.FeatureName] = new() { Devices = new List<string> { "codec-1", "display-1" } },
         };
-        var iot = new IotPushDevice("iot", "AWS IoT", config, () => null!, new FakeBroker().Create,
+        var iot = new IotNativeDevice("iot", "AWS IoT", config, () => null!, new FakeBroker().Create,
             (d, t) => Task.CompletedTask, new Secrets().Read);
 
         iot.AddFeaturesForDevice(new MonitoredDevice("display-1"));
@@ -658,7 +658,7 @@ public sealed class CommStatusFeatureTests : IDisposable
     }
 
     [Fact]
-    public void TheIotpushDevice_GivesEachDeviceOnlyTheShippedFeaturesItIsListedFor()
+    public void TheIotnativeDevice_GivesEachDeviceOnlyTheShippedFeaturesItIsListedFor()
     {
         var config = Direct();
         config.Features = new Dictionary<string, IotFeatureSettings>
@@ -666,7 +666,7 @@ public sealed class CommStatusFeatureTests : IDisposable
             [CommStatusFeature.FeatureName] = new() { Devices = new List<string> { "room-1", "room-2" } },
             [RatingFeature.FeatureName] = new() { Devices = new List<string> { "room-2" } },
         };
-        var iot = new IotPushDevice("iot", "AWS IoT", config, () => null!, new FakeBroker().Create,
+        var iot = new IotNativeDevice("iot", "AWS IoT", config, () => null!, new FakeBroker().Create,
             (d, t) => Task.CompletedTask, new Secrets().Read);
 
         iot.AddFeaturesForDevice(new MonitoredRatedRoom("room-1"));
@@ -695,7 +695,7 @@ public sealed class CommStatusFeatureTests : IDisposable
 
         var config = Listing(new[] { "x", "d" });
         var feature = entry.Factory(new OnlineOnlyDevice("d"), config).Should().BeOfType<CommStatusFeature>().Subject;
-        feature.Shadow.Should().Be(IotShadow.DevicePush);
+        feature.Shadow.Should().Be(IotShadow.NativeDevice);
         feature.SectionKey.Should().Be("devices");
         feature.EntryKey.Should().Be("d2");
 

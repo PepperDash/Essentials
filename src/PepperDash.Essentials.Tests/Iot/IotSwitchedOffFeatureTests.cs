@@ -7,13 +7,13 @@ using static PepperDash.Essentials.Tests.Iot.IotConnectionTest;
 namespace PepperDash.Essentials.Tests.Iot;
 
 /// <summary>
-/// A state or desired feature the processor no longer lists in <c>iotpush.features</c>: at the next connect its section
+/// A state or desired feature the processor no longer lists in <c>iotnative.features</c>: at the next connect its section
 /// is deleted from <c>reported</c> of its shadow, if the cloud copy still has it. Nothing else is touched. With the
-/// iotpush device itself disabled nothing is sent at all.
+/// iotnative device itself disabled nothing is sent at all.
 /// </summary>
 public class IotSwitchedOffFeatureTests
 {
-    private const string Shadow = "$aws/things/test-ggv2-company-device/shadow/name/device-push";
+    private const string Shadow = "$aws/things/test-ggv2-company-device/shadow/name/native-device";
 
     private static (FakeSink sink, IotFeatureController controller) Create(
         IEnumerable<string> features, IEnumerable<IotFeatureFactoryEntry>? entries = null)
@@ -82,7 +82,7 @@ public class IotSwitchedOffFeatureTests
         sink.Connect();
 
         ReceiveDocument(sink, new { reported = new { schemaVersion = "1.0" } });
-        sink.ReceiveShadow("get/rejected", new { code = 404, message = "No shadow exists with name: 'device-push'" });
+        sink.ReceiveShadow("get/rejected", new { code = 404, message = "No shadow exists with name: 'native-device'" });
 
         sink.ShadowUpdates.Should().BeEmpty();
     }
@@ -114,7 +114,7 @@ public class IotSwitchedOffFeatureTests
     {
         var twin = new IotFeatureFactoryEntry(typeof(ITestReading), "reading-twin",
             d => new ReadingStateFeature(d, "reading-twin", "readings"),
-            shadow: IotShadow.DevicePush, sectionKey: "readings");
+            shadow: IotShadow.NativeDevice, sectionKey: "readings");
         var (sink, _) = Create(new[] { "reading" }, new[] { IotTest.ReadingEntry, twin });
         sink.Connect();
         sink.Sent.Clear();
@@ -139,7 +139,7 @@ public class IotSwitchedOffFeatureTests
     public void AFeatureThatWritesSomewhereElseThanItsRegistryEntrySays_IsNotAdded()
     {
         var wrong = new IotFeatureFactoryEntry(typeof(ITestReading), ReadingStateFeature.FeatureName,
-            d => new ReadingStateFeature(d), shadow: IotShadow.DevicePush, sectionKey: "elsewhere");
+            d => new ReadingStateFeature(d), shadow: IotShadow.NativeDevice, sectionKey: "elsewhere");
         var (_, controller) = Create(new[] { "reading" }, new[] { wrong });
 
         controller.Features.Should().BeEmpty();
@@ -159,7 +159,7 @@ public class IotSwitchedOffFeatureTests
     public void AnEntryWithAShadowButNoSection_OrASectionButNoShadow_IsRefused()
     {
         var noSection = () => new IotFeatureFactoryEntry(typeof(ITestReading), "reading", d => new ReadingStateFeature(d),
-            shadow: IotShadow.DevicePush);
+            shadow: IotShadow.NativeDevice);
         var noShadow = () => new IotFeatureFactoryEntry(typeof(ITestReading), "reading", d => new ReadingStateFeature(d),
             sectionKey: "readings");
 
@@ -172,18 +172,18 @@ public class IotSwitchedOffFeatureTests
     {
         var commStatus = IotFeatureFactoryRegistry.Entries.Single(e => e.FeatureKey == CommStatusFeature.FeatureName);
 
-        commStatus.Shadow.Should().BeSameAs(IotShadow.DevicePush);
+        commStatus.Shadow.Should().BeSameAs(IotShadow.NativeDevice);
         commStatus.SectionKey.Should().Be("devices");
         IotFeatureFactoryRegistry.Entries.Single(e => e.FeatureKey == RatingFeature.FeatureName).Shadow.Should().BeNull();
     }
 
     [Fact]
-    public void WithTheIotpushDeviceDisabled_NothingIsSentAndTheCloudDataIsLeftAsItIs()
+    public void WithTheIotnativeDeviceDisabled_NothingIsSentAndTheCloudDataIsLeftAsItIs()
     {
         var broker = new FakeBroker().Succeed();
         var config = Direct();
         config.Enabled = false;
-        var device = new IotPushDevice("iot", "AWS IoT", config, () => null!, broker.Create,
+        var device = new IotNativeDevice("iot", "AWS IoT", config, () => null!, broker.Create,
             (d, t) => Task.CompletedTask, new Secrets(rootCa: CaPem).Read);
 
         device.StartConnection().Should().BeFalse();

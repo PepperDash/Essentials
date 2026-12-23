@@ -13,7 +13,7 @@ using PepperDash.Essentials.Core.DeviceTypeInterfaces;
 namespace PepperDash.Essentials.Iot;
 
 /// <summary>
-/// Creates, for each device, the features the <c>iotpush</c> config's <c>features</c> switches on for it (a
+/// Creates, for each device, the features the <c>iotnative</c> config's <c>features</c> switches on for it (a
 /// device-level feature only for the device keys it lists) that the device qualifies for, from
 /// <see cref="IotFeatureFactoryRegistry"/>, and carries
 /// their data to the sink: state through one <see cref="IotShadowWriter"/> per shadow in use, events in the spec
@@ -24,9 +24,9 @@ namespace PepperDash.Essentials.Iot;
 /// it: at each connect the section of a switched-off feature is deleted if the cloud copy still has it.
 /// </summary>
 /// <remarks>
-/// The <c>iotpush</c> device (<see cref="IotPushDevice"/>) owns one of these and is its sink.
+/// The <c>iotnative</c> device (<see cref="IotNativeDevice"/>) owns one of these and is its sink.
 /// </remarks>
-internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost, IDisposable
+internal sealed class IotFeatureController : IIotNativeController, IIotFeatureHost, IDisposable
 {
     /// <summary>
     /// How long changes are collected before one shadow update is sent.
@@ -46,7 +46,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     /// deleted from the cloud copy at connect.
     /// </summary>
     private readonly IReadOnlyList<IotFeatureFactoryEntry> _switchedOff;
-    private readonly IotPushConfig _config;
+    private readonly IotNativeConfig _config;
 
     /// <summary>
     /// Every device handed to <see cref="AddFeaturesForDevice"/>, by key (case ignored). For
@@ -115,9 +115,9 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         get { lock (_lock) return _features.ToList(); }
     }
 
-    /// <param name="key">Key used in log lines, normally the <c>iotpush</c> device's key.</param>
+    /// <param name="key">Key used in log lines, normally the <c>iotnative</c> device's key.</param>
     /// <param name="sink">The connection.</param>
-    /// <param name="config">The <c>iotpush</c> device's config: its <c>features</c> say which features are on and, for
+    /// <param name="config">The <c>iotnative</c> device's config: its <c>features</c> say which features are on and, for
     /// a device-level feature, for which devices. It is also handed to each feature factory. Null: nothing is on.</param>
     /// <param name="entries">The feature registry. Defaults to <see cref="IotFeatureFactoryRegistry.Entries"/>.</param>
     /// <param name="coalesceWindow">Defaults to <see cref="DefaultCoalesceWindow"/>.</param>
@@ -127,14 +127,14 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     public IotFeatureController(
         string key,
         IIotSink sink,
-        IotPushConfig config,
+        IotNativeConfig config,
         IEnumerable<IotFeatureFactoryEntry> entries = null,
         TimeSpan? coalesceWindow = null,
         Func<DateTime> utcNow = null,
         Action<Action> dispatchInbound = null)
     {
         Key = key;
-        _config = config ?? new IotPushConfig();
+        _config = config ?? new IotNativeConfig();
         if (sink == null) throw new ArgumentNullException(nameof(sink));
         _entries = (entries ?? IotFeatureFactoryRegistry.Entries).ToList();
         _sink = new IotTopicGuard(sink, this, _entries.Select(e => e.FeatureKey));
@@ -149,13 +149,13 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         var listed = new HashSet<string>(_config.FeatureNames(), StringComparer.Ordinal);
         _enabled = _entries.Where(e => listed.Contains(e.FeatureKey)).ToList();
         foreach (var unknown in listed.Where(f => _entries.All(e => e.FeatureKey != f)))
-            this.LogWarning("IoT feature {feature} in the iotpush features does not exist; ignored", unknown);
+            this.LogWarning("IoT feature {feature} in the iotnative features does not exist; ignored", unknown);
 
         foreach (var entry in _enabled)
         {
             var devices = _config.DevicesFor(entry.FeatureKey);
             if (entry.DeviceScoped && devices.Count == 0)
-                this.LogWarning("IoT feature {feature} is on, but features.{feature}.devices in the iotpush config lists " +
+                this.LogWarning("IoT feature {feature} is on, but features.{feature}.devices in the iotnative config lists " +
                     "no device; no device is reported", entry.FeatureKey, entry.FeatureKey);
             else if (!entry.DeviceScoped && devices.Count > 0)
                 this.LogWarning("IoT feature {feature} is a processor-level feature; its devices list is ignored",
@@ -316,7 +316,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
         // Checked here so the log line never quotes the thing name: a config error may have put a key in it.
         if (!IotLimits.IsValidThingName(_sink.ThingName))
         {
-            this.LogError("IoT cannot subscribe to {shadow}: the iotpush thingName cannot be used in a topic", shadow.Name);
+            this.LogError("IoT cannot subscribe to {shadow}: the iotnative thingName cannot be used in a topic", shadow.Name);
             return;
         }
 
@@ -348,7 +348,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     {
         if (!IotLimits.IsValidThingName(_sink.ThingName))
         {
-            this.LogError("IoT cannot subscribe to the commands of {feature}: the iotpush thingName cannot be used in a topic",
+            this.LogError("IoT cannot subscribe to the commands of {feature}: the iotnative thingName cannot be used in a topic",
                 feature.FeatureKey);
             return;
         }
@@ -446,7 +446,7 @@ internal sealed class IotFeatureController : IIotPushController, IIotFeatureHost
     }
 
     /// <summary>
-    /// Runs once every device has had its features added (from the <c>iotpush</c> device's initialization, which comes
+    /// Runs once every device has had its features added (from the <c>iotnative</c> device's initialization, which comes
     /// after every device's activation): for each enabled device-level feature, a warning for each device its list
     /// names that is not reported, and why (no such device, or it does not qualify). A feature with its own
     /// <see cref="IotFeatureFactoryEntry.AfterAllDevices"/> check runs that instead.

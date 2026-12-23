@@ -7,7 +7,7 @@ namespace PepperDash.Essentials.Core.DeviceTypeInterfaces;
 /// owns the connection, the shadow, the topics and every check. Devices are reported through the interfaces they
 /// implement; there is no way to send arbitrary data through this contract.
 /// </summary>
-public interface IIotPushController : IKeyed
+public interface IIotNativeController : IKeyed
 {
     /// <summary>
     /// Creates the IoT features the processor's IoT config switches on for this device (by its key) that it qualifies

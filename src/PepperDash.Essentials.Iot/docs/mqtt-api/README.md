@@ -5,15 +5,15 @@ Core, or through a site Greengrass core. It lists every topic and shadow the pro
 message. The code that implements it is this project, `src/PepperDash.Essentials.Iot`; how to use and extend that code
 is in the project's `README.md`.
 
-**Draft 0.7.0.** It holds only what is agreed. It becomes 1.0.0 when approved. 0.7.0 documents how Portal shows a `direct` processor online or offline; no message changed. 0.6.0 renamed the wire names to vendor-neutral ones (shadow `device-push`, topics `device-push/v1/...`; before: `essentials-push` and `essentials/v1/...`), because Portal accepts the same contract from any device it supports for push.
+**Draft 0.9.0.** It holds only what is agreed. It becomes 1.0.0 when approved. What changed in each version is listed at the top of `asyncapi.yaml`.
 
 | File | What |
 |---|---|
 | `asyncapi.yaml` | The spec, in AsyncAPI 3.0: conventions (in `info.description`), the two servers, every topic and shadow (`channels`), what the processor sends and receives (`operations`), and every message with an example |
 | `schemas/envelope.json` | The envelope every event, command and command reply carries |
-| `schemas/devices-state.json` | Shadow `device-push`, section `devices`: feature `comm-status` (state) |
-| `schemas/debug-level.json` | Shadow `device-push`, section `debug`: feature `debug-level` (desired) |
-| `schemas/identity.json` | Shadow `device-push`, section `identity`: feature `identity` (state) |
+| `schemas/devices-state.json` | Shadow `native-device`, section `devices`: feature `comm-status` (state) |
+| `schemas/debug-level.json` | Shadow `native-device`, section `debug`: feature `debug-level` (desired) |
+| `schemas/identity.json` | Shadow `native-device`, section `identity`: feature `identity` (state) |
 | `schemas/rating-feedback-received.json` | Event `rating.feedback-received`: feature `rating` |
 | `schemas/help-requested.json` | Event `help.requested`: feature `help` |
 | `schemas/help-respond.json` | Command `help.respond`: feature `help` |
@@ -26,8 +26,8 @@ is in the project's `README.md`.
 |---|---|---|---|
 | State | processor → cloud | named shadow, `reported` | `comm-status` |
 | Desired | cloud → processor | named shadow, `desired` (the processor reports back what it applied) | `debug-level` |
-| Event | processor → cloud | `device-push/v1/{thingName}/evt/{feature}/{event}` | `rating`, `help` |
-| Command | cloud → processor | `device-push/v1/{thingName}/cmd/{feature}/{command}`, answered on `.../accepted` or `.../rejected` | `help` |
+| Event | processor → cloud | `native-device/v1/{thingName}/evt/{feature}/{event}` | `rating`, `help` |
+| Command | cloud → processor | `native-device/v1/{thingName}/cmd/{feature}/{command}`, answered on `.../accepted` or `.../rejected` | `help` |
 
 `{thingName}` is the processor's AWS IoT thing name, which is also its MQTT client id.
 
@@ -58,20 +58,20 @@ confirmed to render 3.1.
 - Add a feature's messages here in the same pull request as the feature: the channel, the operation, the message with
   an example, and its schema under `schemas/`.
 - Every message has an `examples` entry; keep it valid against its schema.
-- A new shadow is named `device-push-{feature}` (see "State" in the spec's conventions).
+- A new shadow is named `native-device-{feature}` (see "State" in the spec's conventions).
 - Additive change: bump the message's `schemaVersion` minor, and the spec's `info.version` minor. Breaking change: bump
-  major and move to `device-push/v2/...` or a new shadow name. See "Versioning" in the spec.
+  major and move to `native-device/v2/...` or a new shadow name. See "Versioning" in the spec.
 
 ## Check each kind in the AWS IoT console
 
 In the AWS IoT console, in the account and region the processor connects to. Thing names and keys below are
 placeholders.
 
-**State.** Open **Manage → Things**, the processor's thing, then **Device Shadows** and the shadow (`device-push`).
+**State.** Open **Manage → Things**, the processor's thing, then **Device Shadows** and the shadow (`native-device`).
 `state.reported` shows what the processor reports; it changes within about a second of the device changing.
 
 **Desired.** On the same shadow, **Edit** and add under `desired`, or publish in the **MQTT test client** to
-`$aws/things/<thingName>/shadow/name/device-push/update`:
+`$aws/things/<thingName>/shadow/name/native-device/update`:
 
 ```json
 {"state":{"desired":{"debug":{"level":"Debug"}}}}
@@ -80,11 +80,11 @@ placeholders.
 The processor applies it and reports the same value under `reported`, so the shadow's `delta` disappears. Remove the
 desired value afterwards with `{"state":{"desired":{"debug":null}}}`.
 
-**Event.** In the **MQTT test client**, subscribe to `device-push/v1/<thingName>/evt/#`. Each event arrives once, in the
+**Event.** In the **MQTT test client**, subscribe to `native-device/v1/<thingName>/evt/#`. Each event arrives once, in the
 envelope, when the device raises it. An event raised while the processor is offline is never sent.
 
-**Command.** Subscribe to `device-push/v1/<thingName>/cmd/#`, then publish a command to
-`device-push/v1/<thingName>/cmd/<feature>/<command>`, for example `.../cmd/help/respond`:
+**Command.** Subscribe to `native-device/v1/<thingName>/cmd/#`, then publish a command to
+`native-device/v1/<thingName>/cmd/<feature>/<command>`, for example `.../cmd/help/respond`:
 
 ```json
 {

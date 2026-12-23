@@ -16,7 +16,7 @@ namespace PepperDash.Essentials.Iot;
 
 /// <summary>
 /// Greengrass discovery: asks AWS, as the thing, which core(s) it is a client device of, where their brokers are and
-/// which CA signed their server certificates. Used by <see cref="IotPushConfig.DiscoveryMode"/>.
+/// which CA signed their server certificates. Used by <see cref="IotNativeConfig.DiscoveryMode"/>.
 /// </summary>
 /// <remarks>
 /// The request is <c>GET /greengrass/discover/thing/&lt;thingName&gt;</c> on

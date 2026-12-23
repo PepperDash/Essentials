@@ -11,7 +11,7 @@ using Debug = PepperDash.Core.Debug;
 namespace PepperDash.Essentials.Tests.Iot;
 
 /// <summary>
-/// The iotpush config's <c>features</c> is the one place that says what is reported. Nothing is on by default: a
+/// The iotnative config's <c>features</c> is the one place that says what is reported. Nothing is on by default: a
 /// feature not named is off, a device-level feature reports only the device keys its <c>devices</c> lists, and a
 /// processor-level feature is on when its key is there.
 /// </summary>
@@ -43,14 +43,14 @@ public sealed class IotFeatureRegistryTests : IDisposable
     /// <summary>A processor-level test feature: on for every qualifying device when its key is named.</summary>
     private static readonly IotFeatureFactoryEntry ProcessorReadingEntry = new(typeof(ITestReading), "proc-reading",
         d => new ReadingStateFeature(d, "proc-reading", "proc-readings"),
-        shadow: IotShadow.DevicePush, sectionKey: "proc-readings", deviceScoped: false);
+        shadow: IotShadow.NativeDevice, sectionKey: "proc-readings", deviceScoped: false);
 
-    private static IotPushConfig Config(params (string feature, string[]? devices)[] features) => new()
+    private static IotNativeConfig Config(params (string feature, string[]? devices)[] features) => new()
     {
         Features = features.ToDictionary(f => f.feature, f => new IotFeatureSettings { Devices = f.devices?.ToList() }),
     };
 
-    private static IotFeatureController Controller(IotPushConfig config, params EssentialsDevice[] devices)
+    private static IotFeatureController Controller(IotNativeConfig config, params EssentialsDevice[] devices)
     {
         var controller = IotTest.Controller(new FakeSink(), devices.Select(d => IotTest.Config(d.Key, null)),
             new[] { IotTest.ReadingEntry, IotTest.ButtonEntry, ProcessorReadingEntry }, config: config);
@@ -108,7 +108,7 @@ public sealed class IotFeatureRegistryTests : IDisposable
         controller.EnabledFeatureKeys.Should().Equal("reading");
         controller.Features.Should().BeEmpty();
         Warnings().Should().ContainSingle().Which.Should()
-            .Contain("\"reading\" is on, but features.\"reading\".devices in the iotpush config lists no device");
+            .Contain("\"reading\" is on, but features.\"reading\".devices in the iotnative config lists no device");
     }
 
     [Fact]
@@ -143,7 +143,7 @@ public sealed class IotFeatureRegistryTests : IDisposable
     [Fact]
     public void NoFeatures_CreatesNothing()
     {
-        var controller = Controller(new IotPushConfig(), new ReadingDevice("dev1"));
+        var controller = Controller(new IotNativeConfig(), new ReadingDevice("dev1"));
 
         controller.EnabledFeatureKeys.Should().BeEmpty();
         controller.Features.Should().BeEmpty();
@@ -176,7 +176,7 @@ public sealed class IotFeatureRegistryTests : IDisposable
 
         controller.EnabledFeatureKeys.Should().Equal("reading");
         controller.Features.Should().ContainSingle();
-        Warnings().Should().ContainSingle().Which.Should().Contain("\"no-such-feature\" in the iotpush features does not exist");
+        Warnings().Should().ContainSingle().Which.Should().Contain("\"no-such-feature\" in the iotnative features does not exist");
     }
 
     [Fact]
@@ -219,7 +219,7 @@ public sealed class IotFeatureRegistryTests : IDisposable
     public void TwoFeaturesClaimingTheSameSectionOfAShadow_OnlyTheFirstIsAdded()
     {
         var rival = new IotFeatureFactoryEntry(typeof(ITestReading), "rival", d => new ReadingStateFeature(d, "rival", "readings"),
-            shadow: IotShadow.DevicePush, sectionKey: "readings");
+            shadow: IotShadow.NativeDevice, sectionKey: "readings");
         var controller = IotTest.Controller(new FakeSink(), new[] { IotTest.Config("dev1", null) },
             new[] { IotTest.ReadingEntry, rival });
 
@@ -232,7 +232,7 @@ public sealed class IotFeatureRegistryTests : IDisposable
     public void AFactoryWhoseFeatureKeyDoesNotMatchItsEntry_IsNotAdded()
     {
         var mislabelled = new IotFeatureFactoryEntry(typeof(ITestReading), "other", d => new ReadingStateFeature(d),
-            shadow: IotShadow.DevicePush, sectionKey: "readings");
+            shadow: IotShadow.NativeDevice, sectionKey: "readings");
         var controller = IotTest.Controller(new FakeSink(), new[] { IotTest.Config("dev1", null) },
             new[] { mislabelled });
 

@@ -6,7 +6,7 @@ namespace PepperDash.Essentials.Iot;
 
 /// <summary>
 /// Reads a device's own config entry, for what a feature reports about it (its <c>type</c>). Devices have no IoT
-/// setting of their own: what is reported, and for which devices, is set only in the <c>iotpush</c> device's
+/// setting of their own: what is reported, and for which devices, is set only in the <c>iotnative</c> device's
 /// <c>features</c>.
 /// </summary>
 internal static class IotDeviceConfig

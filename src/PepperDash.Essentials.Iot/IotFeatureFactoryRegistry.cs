@@ -17,15 +17,15 @@ internal sealed class IotFeatureFactoryEntry
     public Type InterfaceType { get; }
 
     /// <summary>
-    /// The feature's name. The processor switches the feature on by naming this key in the <c>iotpush</c> device's
+    /// The feature's name. The processor switches the feature on by naming this key in the <c>iotnative</c> device's
     /// <c>features</c>.
     /// </summary>
     public string FeatureKey { get; }
 
     /// <summary>
-    /// True (the default): a device-level feature, created only for the device keys the <c>iotpush</c> config's
+    /// True (the default): a device-level feature, created only for the device keys the <c>iotnative</c> config's
     /// <c>features.{key}.devices</c> lists; none listed reports nothing. False: a processor-level feature, on when its
-    /// key is in <c>features</c>, for every device that qualifies (normally just the <c>iotpush</c> device).
+    /// key is in <c>features</c>, for every device that qualifies (normally just the <c>iotnative</c> device).
     /// </summary>
     public bool DeviceScoped { get; }
 
@@ -36,10 +36,10 @@ internal sealed class IotFeatureFactoryEntry
     public Func<EssentialsDevice, bool> Predicate { get; }
 
     /// <summary>
-    /// Factory that creates the feature for a device, given the <c>iotpush</c> device's config (never null). Returning
+    /// Factory that creates the feature for a device, given the <c>iotnative</c> device's config (never null). Returning
     /// null means the device is not reported by this feature.
     /// </summary>
-    public Func<EssentialsDevice, IotPushConfig, IotFeature> Factory { get; }
+    public Func<EssentialsDevice, IotNativeConfig, IotFeature> Factory { get; }
 
     /// <summary>
     /// Optional check run once, after every device has had its features added (<see cref="IotFeatureController.AllDevicesAdded"/>),
@@ -83,7 +83,7 @@ internal sealed class IotFeatureFactoryEntry
 
     /// <param name="interfaceType">The interface a device must implement.</param>
     /// <param name="featureKey">The feature's key.</param>
-    /// <param name="factory">Creates the feature for a device from the <c>iotpush</c> config; null to leave it out.</param>
+    /// <param name="factory">Creates the feature for a device from the <c>iotnative</c> config; null to leave it out.</param>
     /// <param name="predicate">Optional additional condition.</param>
     /// <param name="shadow">State and desired features: the shadow the feature writes. Give it with
     /// <paramref name="sectionKey"/>, or neither.</param>
@@ -93,7 +93,7 @@ internal sealed class IotFeatureFactoryEntry
     public IotFeatureFactoryEntry(
         Type interfaceType,
         string featureKey,
-        Func<EssentialsDevice, IotPushConfig, IotFeature> factory,
+        Func<EssentialsDevice, IotNativeConfig, IotFeature> factory,
         Func<EssentialsDevice, bool> predicate = null,
         IotShadow shadow = null,
         string sectionKey = null,
@@ -121,7 +121,7 @@ internal sealed class IotFeatureFactoryEntry
         SectionKey = sectionKey;
     }
 
-    private static Func<EssentialsDevice, IotPushConfig, IotFeature> Wrap(Func<EssentialsDevice, IotFeature> factory)
+    private static Func<EssentialsDevice, IotNativeConfig, IotFeature> Wrap(Func<EssentialsDevice, IotFeature> factory)
     {
         if (factory == null) throw new ArgumentNullException(nameof(factory));
         return (device, config) => factory(device);
@@ -162,7 +162,7 @@ internal static class IotFeatureFactoryRegistry
 
             // ── Program settings (desired) ───────────────────────────────────────────
             new IotFeatureFactoryEntry(
-                typeof(IotPushDevice),
+                typeof(IotNativeDevice),
                 DebugLevelFeature.FeatureName,
                 d => new DebugLevelFeature(d),
                 predicate: DebugLevelFeature.Qualifies,
@@ -173,7 +173,7 @@ internal static class IotFeatureFactoryRegistry
 
             // ── Processor identity ───────────────────────────────────────────────────
             new IotFeatureFactoryEntry(
-                typeof(IotPushDevice),
+                typeof(IotNativeDevice),
                 IdentityFeature.FeatureName,
                 d => new IdentityFeature(d),
                 predicate: IdentityFeature.Qualifies,
@@ -200,7 +200,7 @@ internal static class IotFeatureFactoryRegistry
 }
 
 /// <summary>
-/// What a registry entry's <see cref="IotFeatureFactoryEntry.AfterAllDevices"/> check gets: the <c>iotpush</c> config,
+/// What a registry entry's <see cref="IotFeatureFactoryEntry.AfterAllDevices"/> check gets: the <c>iotnative</c> config,
 /// where to log, and why a device the config names was not reported by the feature.
 /// </summary>
 internal sealed class IotFeatureReview
@@ -208,16 +208,16 @@ internal sealed class IotFeatureReview
     private readonly Func<string, string> _whyNotReported;
 
     /// <summary>
-    /// The <c>iotpush</c> device's config. Never null.
+    /// The <c>iotnative</c> device's config. Never null.
     /// </summary>
-    public IotPushConfig Config { get; }
+    public IotNativeConfig Config { get; }
 
     /// <summary>
-    /// Log as this (the iotpush device's feature controller).
+    /// Log as this (the iotnative device's feature controller).
     /// </summary>
     public IKeyed Log { get; }
 
-    public IotFeatureReview(IotPushConfig config, IKeyed log, Func<string, string> whyNotReported)
+    public IotFeatureReview(IotNativeConfig config, IKeyed log, Func<string, string> whyNotReported)
     {
         Config = config ?? throw new ArgumentNullException(nameof(config));
         Log = log ?? throw new ArgumentNullException(nameof(log));

@@ -9,7 +9,7 @@ namespace PepperDash.Essentials.Tests.Iot;
 
 /// <summary>
 /// The <c>identity</c> state feature: the processor's own serial number, MAC address, host name and IP address at
-/// <c>reported.identity</c> of the device-push shadow, one fixed path on every processor, reported at every connect.
+/// <c>reported.identity</c> of the native-device shadow, one fixed path on every processor, reported at every connect.
 /// </summary>
 public sealed class IdentityFeatureTests : IDisposable
 {
@@ -25,7 +25,7 @@ public sealed class IdentityFeatureTests : IDisposable
 
     public IdentityFeatureTests()
     {
-        var iot = new IotPushDevice("iot", "AWS IoT", Direct(), () => null!, new FakeBroker().Create,
+        var iot = new IotNativeDevice("iot", "AWS IoT", Direct(), () => null!, new FakeBroker().Create,
             (d, t) => Task.CompletedTask, new Secrets().Read);
         _controller = IotTest.Controller(_sink, new[] { IotTest.Config("iot", null) }, new[] { Entry() });
         _controller.AddFeaturesForDevice(iot);
@@ -34,7 +34,7 @@ public sealed class IdentityFeatureTests : IDisposable
     public void Dispose() => _controller.Dispose();
 
     private IotFeatureFactoryEntry Entry() => new(
-        typeof(IotPushDevice),
+        typeof(IotNativeDevice),
         IdentityFeature.FeatureName,
         d => new IdentityFeature(d, () => _info),
         predicate: IdentityFeature.Qualifies,
@@ -63,11 +63,11 @@ public sealed class IdentityFeatureTests : IDisposable
     }
 
     [Fact]
-    public void OnlyTheIotpushDeviceQualifies()
+    public void OnlyTheIotnativeDeviceQualifies()
     {
-        IdentityFeature.Qualifies(new IotPushDevice("iot2", "AWS IoT", Direct(), () => null!, new FakeBroker().Create,
+        IdentityFeature.Qualifies(new IotNativeDevice("iot2", "AWS IoT", Direct(), () => null!, new FakeBroker().Create,
             (d, t) => Task.CompletedTask, new Secrets().Read)).Should().BeTrue();
-        new IdentityFeature(new IotPushDevice("iot3", "AWS IoT", Direct(), () => null!, new FakeBroker().Create,
+        new IdentityFeature(new IotNativeDevice("iot3", "AWS IoT", Direct(), () => null!, new FakeBroker().Create,
             (d, t) => Task.CompletedTask, new Secrets().Read)).EntryKey.Should().BeNull();
     }
 }
