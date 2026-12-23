@@ -427,8 +427,9 @@ public class GenericSecureTcpIpClient : Device, ISocketStatusWithStreamDebugging
         if (_client != null)
         {
             _client.SocketStatusChange -= this.Client_SocketStatusChange;
-            DisconnectClient();
         }
+        // Not just DisconnectClient(): a retry may be pending with no client, and must not run after this.
+        Disconnect();
         return true;
     }
 
@@ -593,19 +594,23 @@ public class GenericSecureTcpIpClient : Device, ISocketStatusWithStreamDebugging
     /// </summary>
     public void DisconnectClient()
     {
-        if (_client == null) return;
+        var client = _client;
+        if (client == null) return;
 
         this.LogInformation("Disconnecting client");
-        if (IsConnected)
-            _client.DisconnectFromServer();
+        if (client.ClientStatus == SocketStatus.SOCKET_STATUS_CONNECTED)
+            client.DisconnectFromServer();
+
+        // DisconnectFromServer can raise the status change, whose handler cleans up this same client.
+        // Only the call that clears the field goes on to dispose it.
+        if (System.Threading.Interlocked.CompareExchange(ref _client, null, client) != client) return;
 
         // close up client. ALWAYS use this when disconnecting.
         IsTryingToConnect = false;
 
         this.LogVerbose("Disconnecting _client {0}", DisconnectCalledByUser ? ", Called by user" : "");
-        _client.SocketStatusChange -= Client_SocketStatusChange;
-        _client.Dispose();
-        _client = null;
+        client.SocketStatusChange -= Client_SocketStatusChange;
+        client.Dispose();
 
         if (ConnectFailTimer == null) return;
         ConnectFailTimer.Stop();
@@ -624,7 +629,8 @@ public class GenericSecureTcpIpClient : Device, ISocketStatusWithStreamDebugging
         if (_client != null)
         {
             this.LogVerbose("Cleaning up remotely closed/failed connection.");
-            Disconnect();
+            // Not Disconnect(): that marks the disconnect as the user's and stops the retry below.
+            DisconnectClient();
         }
         if (!DisconnectCalledByUser && AutoReconnect)
         {
