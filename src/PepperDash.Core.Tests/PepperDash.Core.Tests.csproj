@@ -6,6 +6,8 @@
     <IsPackable>false</IsPackable>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- Types compiled from source below deliberately hide the same types in the referenced assemblies. -->
+    <NoWarn>$(NoWarn);CS0436</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -26,5 +28,12 @@
          DebugServiceRegistration.Register() is called via a [ModuleInitializer] before any
          test runs, so Debug's static constructor uses fakes and never touches the Crestron SDK. -->
     <ProjectReference Include="..\PepperDash.Core\PepperDash.Core.csproj" />
+  </ItemGroup>
+
+  <!-- Compiled from source so it binds to Fakes/CrestronSocketFakes.cs: Crestron's own socket classes need
+       firmware libraries and do not load on a PC. -->
+  <ItemGroup>
+    <Using Include="System.Timers.Timer" Alias="Timer" />
+    <Compile Include="..\PepperDash.Core\Comm\GenericSecureTcpIpClient.cs" Link="Comm\GenericSecureTcpIpClient.cs" />
   </ItemGroup>
 </Project>
