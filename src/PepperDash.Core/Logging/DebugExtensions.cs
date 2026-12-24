@@ -62,7 +62,7 @@ public static class DebugExtensions
     /// <param name="args">Arguments for <paramref name="message"/>.</param>
     public static void LogVerbose(this IKeyed device, Exception ex, string message, params object[] args)
     {
-        Log.LogMessage(LogEventLevel.Verbose, ex, message, device, args);
+        Log.LogMessage(LogEventLevel.Verbose, ex, device, message, args);
     }
 
     /// <summary>
@@ -91,7 +91,7 @@ public static class DebugExtensions
     /// <param name="args">Arguments for <paramref name="message"/>.</param>
     public static void LogDebug(this IKeyed device, Exception ex, string message, params object[] args)
     {
-        Log.LogMessage(LogEventLevel.Debug, ex, message, device, args);
+        Log.LogMessage(LogEventLevel.Debug, ex, device, message, args);
     }
 
     /// <summary>
@@ -120,7 +120,7 @@ public static class DebugExtensions
     /// <param name="args">Arguments for <paramref name="message"/>.</param>
     public static void LogInformation(this IKeyed device, Exception ex, string message, params object[] args)
     {
-        Log.LogMessage(LogEventLevel.Information, ex, message, device, args);
+        Log.LogMessage(LogEventLevel.Information, ex, device, message, args);
     }
 
     /// <summary>
@@ -149,7 +149,7 @@ public static class DebugExtensions
     /// <param name="args">Arguments for <paramref name="message"/>.</param>
     public static void LogWarning(this IKeyed device, Exception ex, string message, params object[] args)
     {
-        Log.LogMessage(LogEventLevel.Warning, ex, message, device, args);
+        Log.LogMessage(LogEventLevel.Warning, ex, device, message, args);
     }
 
     /// <summary>
@@ -178,7 +178,7 @@ public static class DebugExtensions
     /// <param name="args">Arguments for <paramref name="message"/>.</param>
     public static void LogError(this IKeyed device, Exception ex, string message, params object[] args)
     {
-        Log.LogMessage(LogEventLevel.Error, ex, message, device, args);
+        Log.LogMessage(LogEventLevel.Error, ex, device, message, args);
     }
 
     /// <summary>
@@ -207,7 +207,7 @@ public static class DebugExtensions
     /// <param name="args">Arguments for <paramref name="message"/>.</param>
     public static void LogFatal(this IKeyed device, Exception ex, string message, params object[] args)
     {
-        Log.LogMessage(LogEventLevel.Fatal, ex, message, device, args);
+        Log.LogMessage(LogEventLevel.Fatal, ex, device, message, args);
     }
 
     /// <summary>
