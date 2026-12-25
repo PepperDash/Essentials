@@ -958,7 +958,7 @@ public static class Debug
     /// </summary>
     public static void LogVerbose(Exception ex, string message, params object[] args)
     {
-        _logger.Write(LogEventLevel.Verbose, ex, null, message, args);
+        _logger.Write(LogEventLevel.Verbose, ex, message, args);
     }
 
     /// <summary>
@@ -996,7 +996,7 @@ public static class Debug
     /// </summary>
     public static void LogDebug(Exception ex, string message, params object[] args)
     {
-        _logger.Write(LogEventLevel.Debug, ex, null, message, args);
+        _logger.Write(LogEventLevel.Debug, ex, message, args);
     }
 
     /// <summary>
@@ -1034,7 +1034,7 @@ public static class Debug
     /// </summary>
     public static void LogInformation(Exception ex, string message, params object[] args)
     {
-        _logger.Write(LogEventLevel.Information, ex, null, message, args);
+        _logger.Write(LogEventLevel.Information, ex, message, args);
     }
 
     /// <summary>
@@ -1072,7 +1072,7 @@ public static class Debug
     /// </summary>
     public static void LogWarning(Exception ex, string message, params object[] args)
     {
-        _logger.Write(LogEventLevel.Warning, ex, null, message, args);
+        _logger.Write(LogEventLevel.Warning, ex, message, args);
     }
 
     /// <summary>
@@ -1110,7 +1110,7 @@ public static class Debug
     /// </summary>
     public static void LogError(Exception ex, string message, params object[] args)
     {
-        _logger.Write(LogEventLevel.Error, ex, null, message, args);
+        _logger.Write(LogEventLevel.Error, ex, message, args);
     }
 
     /// <summary>
@@ -1150,7 +1150,7 @@ public static class Debug
     /// </summary>
     public static void LogFatal(Exception ex, string message, params object[] args)
     {
-        _logger.Write(LogEventLevel.Fatal, ex, null, message, args);
+        _logger.Write(LogEventLevel.Fatal, ex, message, args);
     }
 
     #endregion
