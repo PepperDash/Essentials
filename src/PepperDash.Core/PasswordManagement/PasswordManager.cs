@@ -112,8 +112,7 @@ public class PasswordManager
 		}
 		catch (Exception e)
 		{
-			var msg = string.Format("PasswordManager.UpdatePassword key-value[{0}, {1}] failed:\r{2}", key, password, e);
-			Debug.LogError(e, msg);
+			Debug.LogError(e, "PasswordManager.UpdatePassword failed for key {key}: {message}", key, e.Message);
 			Debug.LogVerbose("Stack Trace:\r{0}", e.StackTrace);
 		}
 	}
