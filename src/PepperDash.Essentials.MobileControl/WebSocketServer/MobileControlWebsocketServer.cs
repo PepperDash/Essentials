@@ -104,11 +104,27 @@ namespace PepperDash.Essentials.WebSocketServer
             }
         }
 
-        private string LanIpAddress => CrestronEthernetHelper.GetEthernetParameter(CrestronEthernetHelper.ETHERNET_PARAMETER_TO_GET.GET_CURRENT_IP_ADDRESS, CrestronEthernetHelper.GetAdapterdIdForSpecifiedAdapterType(EthernetAdapterType.EthernetLANAdapter));
+        // Null when the processor cannot say, which it cannot for a while after a power cut
+        private string LanIpAddress => ProcessorEthernetInfo.GetLanIpAddress();
 
-        private readonly System.Net.IPAddress csIpAddress;
+        private readonly ProcessorAddresses _addresses = new ProcessorAddresses(
+            ProcessorEthernetInfo.GetLanIpAddress,
+            ProcessorEthernetInfo.GetCsLanIpAddress,
+            ProcessorEthernetInfo.GetCsLanSubnetMask);
 
-        private readonly System.Net.IPAddress csSubnetMask;
+        private System.Net.IPAddress csIpAddress => _addresses.ControlSubnet;
+
+        private System.Net.IPAddress csSubnetMask => _addresses.ControlSubnetMask;
+
+        // How often to look for an address that is not known yet, and for one that has changed
+        private static readonly TimeSpan AddressWait = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan AddressRecheck = TimeSpan.FromSeconds(30);
+
+        private System.Threading.Timer _addressTimer;
+
+        private readonly AppConfigFile _lanConfigFile;
+
+        private readonly AppConfigFile _csConfigFile;
 
         /// <summary>
         /// The path for the WebSocket messaging
@@ -154,7 +170,7 @@ namespace PepperDash.Essentials.WebSocketServer
             {
                 return string.Format("{0}://{1}:{2}{3}?token=",
                     HttpScheme,
-                    CrestronEthernetHelper.GetEthernetParameter(CrestronEthernetHelper.ETHERNET_PARAMETER_TO_GET.GET_CURRENT_IP_ADDRESS, 0),
+                    LanIpAddress ?? "[processor_ip_address]",
                     Port,
                     _userAppBaseHref);
 
@@ -215,22 +231,17 @@ namespace PepperDash.Essentials.WebSocketServer
                 }
             }
 
-            try
-            {
-                var csAdapterId = CrestronEthernetHelper.GetAdapterdIdForSpecifiedAdapterType(EthernetAdapterType.EthernetCSAdapter);
-                var csSubnetMask = CrestronEthernetHelper.GetEthernetParameter(CrestronEthernetHelper.ETHERNET_PARAMETER_TO_GET.GET_CURRENT_IP_MASK, csAdapterId);
-                var csIpAddress = CrestronEthernetHelper.GetEthernetParameter(CrestronEthernetHelper.ETHERNET_PARAMETER_TO_GET.GET_CURRENT_IP_ADDRESS, csAdapterId);
+            _addresses.Refresh();
 
-                this.csSubnetMask = System.Net.IPAddress.Parse(csSubnetMask);
-                this.csIpAddress = System.Net.IPAddress.Parse(csIpAddress);
-            }
-            catch (ArgumentException)
+            if (_addresses.ControlSubnet == null && parent.Config.DirectServer.AutomaticallyForwardPortToCSLAN == false)
             {
-                if (parent.Config.DirectServer.AutomaticallyForwardPortToCSLAN == false)
-                {
-                    this.LogInformation("This processor does not have a CS LAN");
-                }
+                this.LogInformation("This processor does not have a CS LAN");
             }
+
+            var configFolder = $"{userAppPath}{localConfigFolderName}{Global.DirectorySeparator}";
+
+            _lanConfigFile = new AppConfigFile(configFolder + appConfigFileName, ProcessorEthernetInfo.GetLanIpAddress, RenderApplicationConfig);
+            _csConfigFile = new AppConfigFile(configFolder + appConfigCsFileName, ProcessorEthernetInfo.GetCsLanIpAddress, RenderApplicationConfig);
 
 
             UiClientContexts = new Dictionary<string, UiClientContext>();
@@ -678,6 +689,8 @@ namespace PepperDash.Essentials.WebSocketServer
                 CreateFolderStructure();
 
                 AddClientsForTouchpanels();
+
+                _addressTimer = new System.Threading.Timer(_ => CheckAddresses(), null, AddressWait, System.Threading.Timeout.InfiniteTimeSpan);
             }
             catch (Exception ex)
             {
@@ -733,9 +746,57 @@ namespace PepperDash.Essentials.WebSocketServer
                 }
             }
 
-            var lanAdapterId = CrestronEthernetHelper.GetAdapterdIdForSpecifiedAdapterType(EthernetAdapterType.EthernetLANAdapter);
+            _addresses.Refresh();
 
-            var processorIp = CrestronEthernetHelper.GetEthernetParameter(CrestronEthernetHelper.ETHERNET_PARAMETER_TO_GET.GET_CURRENT_IP_ADDRESS, lanAdapterId);
+            SetTouchpanelAppUrls(touchpanels);
+        }
+
+        /// <summary>
+        /// Looks for an address the processor did not have when the program started, or one that has changed, and tells
+        /// the touchpanels.
+        /// </summary>
+        private void CheckAddresses()
+        {
+            try
+            {
+                if (_addresses.Refresh())
+                {
+                    this.LogInformation("Processor addresses are now LAN {lanAddress}, CS LAN {csAddress}. Updating touchpanels",
+                        _addresses.Lan, _addresses.ControlSubnet);
+
+                    SetTouchpanelAppUrls(DeviceManager.AllDevices.OfType<IMobileControlTouchpanelController>().Where(tp => tp.UseDirectServer));
+                }
+            }
+            catch (Exception ex)
+            {
+                this.LogError("Error checking the processor's addresses: {message}", ex.Message);
+                this.LogDebug(ex, "Stack Trace");
+            }
+
+            try
+            {
+                _addressTimer?.Change(_addresses.Lan == null ? AddressWait : AddressRecheck, System.Threading.Timeout.InfiniteTimeSpan);
+            }
+            catch (ObjectDisposedException)
+            {
+                // The program is stopping
+            }
+        }
+
+        private void SetTouchpanelAppUrls(IEnumerable<IMobileControlTouchpanelController> touchpanels)
+        {
+            var processorIp = _addresses.Lan ?? _addresses.ControlSubnet?.ToString();
+
+            if (processorIp == null)
+            {
+                this.LogWarning("The processor does not have an IP address yet. Touchpanels will be sent their URL when it does");
+                return;
+            }
+
+            if (_secret == null)
+            {
+                return;
+            }
 
             foreach (var touchpanel in touchpanels.Select(tp =>
             {
@@ -779,6 +840,7 @@ namespace PepperDash.Essentials.WebSocketServer
             switch (programEventType)
             {
                 case eProgramStatusEventType.Stopping:
+                    _addressTimer?.Dispose();
                     _server.Stop();
                     break;
             }
@@ -798,53 +860,21 @@ namespace PepperDash.Essentials.WebSocketServer
                 Directory.CreateDirectory($"{userAppPath}{localConfigFolderName}");
             }
 
-            using (var sw = new StreamWriter(File.Open($"{userAppPath}{localConfigFolderName}{Global.DirectorySeparator}{appConfigFileName}", FileMode.Create, FileAccess.ReadWrite)))
+            // Used when a request for the configuration comes from the LAN
+            if (!_lanConfigFile.Update())
             {
-                // Write the LAN application configuration file. Used when a request comes in for the application config from the LAN 
-                var lanAdapterId = CrestronEthernetHelper.GetAdapterdIdForSpecifiedAdapterType(EthernetAdapterType.EthernetLANAdapter);
-
-                this.LogDebug("LAN Adapter ID: {lanAdapterId}", lanAdapterId);
-
-                var processorIp = CrestronEthernetHelper.GetEthernetParameter(CrestronEthernetHelper.ETHERNET_PARAMETER_TO_GET.GET_CURRENT_IP_ADDRESS, lanAdapterId);
-
-                var config = GetApplicationConfig(processorIp);
-
-                var contents = JsonConvert.SerializeObject(config, Formatting.Indented);
-
-                sw.Write(contents);
+                this.LogWarning("The processor does not have a LAN IP address yet. The app configuration will be written when a client asks for it");
             }
 
-            short csAdapterId;
-            try
+            // Used when a request for the configuration comes from the CS LAN
+            if (!_csConfigFile.Update())
             {
-                csAdapterId = CrestronEthernetHelper.GetAdapterdIdForSpecifiedAdapterType(EthernetAdapterType.EthernetCSAdapter);
-            }
-            catch (ArgumentException)
-            {
-                this.LogDebug("This processor does not have a CS LAN");
-                return;
-            }
-
-            if (csAdapterId == -1)
-            {
-                this.LogDebug("CS LAN Adapter not found");
-                return;
-            }
-
-            this.LogDebug("CS LAN Adapter ID: {csAdapterId}. Adding CS Config", csAdapterId);
-
-            using (var sw = new StreamWriter(File.Open($"{userAppPath}{localConfigFolderName}{Global.DirectorySeparator}{appConfigCsFileName}", FileMode.Create, FileAccess.ReadWrite)))
-            {
-                // Write the CS application configuration file. Used when a request comes in for the application config from the CS
-                var processorIp = CrestronEthernetHelper.GetEthernetParameter(CrestronEthernetHelper.ETHERNET_PARAMETER_TO_GET.GET_CURRENT_IP_ADDRESS, csAdapterId);
-
-                var config = GetApplicationConfig(processorIp);
-
-                var contents = JsonConvert.SerializeObject(config, Formatting.Indented);
-
-                sw.Write(contents);
+                this.LogDebug("This processor does not have a CS LAN address");
             }
         }
+
+        private string RenderApplicationConfig(string processorIp) =>
+            JsonConvert.SerializeObject(GetApplicationConfig(processorIp), Formatting.Indented);
 
         /// <summary>
         /// Checks the mcUserApp folder for a deployed zip bundle (e.g. dropped there directly by an
@@ -1770,7 +1800,8 @@ namespace PepperDash.Essentials.WebSocketServer
             this.LogVerbose("Assigning ClientId: {clientId} for token: {token} at {timestamp}", clientId, token, now);
 
             // Construct WebSocket URL with clientId query parameter
-            var wsUrl = $"{WsScheme}://{CrestronEthernetHelper.GetEthernetParameter(CrestronEthernetHelper.ETHERNET_PARAMETER_TO_GET.GET_CURRENT_IP_ADDRESS, 0)}:{Port}{_wsPath}{token}?clientId={clientId}";
+            var processorAddress = LanIpAddress ?? req.Url?.Host;
+            var wsUrl = $"{WsScheme}://{processorAddress}:{Port}{_wsPath}{token}?clientId={clientId}";
 
             // Construct the response object
             JoinResponse jRes = new JoinResponse
@@ -1784,7 +1815,7 @@ namespace PepperDash.Essentials.WebSocketServer
                 UserCode = bridge.UserCode,
                 UserAppUrl = string.Format("{0}://{1}:{2}/mc/app",
                 HttpScheme,
-                CrestronEthernetHelper.GetEthernetParameter(CrestronEthernetHelper.ETHERNET_PARAMETER_TO_GET.GET_CURRENT_IP_ADDRESS, 0),
+                processorAddress,
                 Port),
                 WebSocketUrl = wsUrl,
                 EnableDebug = false,
@@ -1979,8 +2010,16 @@ namespace PepperDash.Essentials.WebSocketServer
                 filePath = filePath.Replace(appConfigFileName, appConfigCsFileName);
             }
 
+            var configFile = filePath.EndsWith(appConfigCsFileName) ? _csConfigFile
+                : filePath.EndsWith(appConfigFileName) ? _lanConfigFile
+                : null;
+
             byte[] contents;
-            if (File.Exists(filePath))
+            if (configFile != null && configFile.Read(req.Url?.Host) is byte[] config)
+            {
+                contents = config;
+            }
+            else if (File.Exists(filePath))
             {
                 this.LogVerbose("File found: {filePath}", filePath);
                 contents = File.ReadAllBytes(filePath);

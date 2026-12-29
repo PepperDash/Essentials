@@ -157,9 +157,12 @@ namespace PepperDash.Essentials.Touchpanel
         /// </summary>
         public ReadOnlyCollection<ConnectedIpInformation> ConnectedIps => Panel.ConnectedIpList;
 
-        private readonly IPAddress csIpAddress;
+        // Read when needed: the processor can get these after the program starts
+        private static IPAddress csIpAddress => ParseAddress(ProcessorEthernetInfo.GetCsLanIpAddress());
 
-        private readonly IPAddress csSubnetMask;
+        private static IPAddress csSubnetMask => ParseAddress(ProcessorEthernetInfo.GetCsLanSubnetMask());
+
+        private static IPAddress ParseAddress(string address) => IPAddress.TryParse(address ?? "", out var parsed) ? parsed : null;
 
 
         /// <summary>
@@ -245,26 +248,9 @@ namespace PepperDash.Essentials.Touchpanel
 
             RegisterForExtenders();
 
-            try
+            if (csIpAddress == null)
             {
-                var csAdapterId = CrestronEthernetHelper.GetAdapterdIdForSpecifiedAdapterType(EthernetAdapterType.EthernetCSAdapter);
-                var csSubnetMask = CrestronEthernetHelper.GetEthernetParameter(CrestronEthernetHelper.ETHERNET_PARAMETER_TO_GET.GET_CURRENT_IP_MASK, csAdapterId);
-                var csIpAddress = CrestronEthernetHelper.GetEthernetParameter(CrestronEthernetHelper.ETHERNET_PARAMETER_TO_GET.GET_CURRENT_IP_ADDRESS, csAdapterId);
-
-                this.csSubnetMask = IPAddress.Parse(csSubnetMask);
-                this.csIpAddress = IPAddress.Parse(csIpAddress);
-            }
-            catch (ArgumentException)
-            {
-                Debug.LogInformation("This processor does not have a CS LAN", this);
-            }
-            catch (InvalidOperationException)
-            {
-                Debug.LogInformation("This processor does not have a CS LAN", this);
-            }
-            catch (Exception ex)
-            {
-                Debug.LogError($"Unexpected exception when checking CS LAN: {ex}", this);
+                this.LogInformation("This processor does not have a CS LAN");
             }
         }
 
@@ -562,9 +548,9 @@ namespace PepperDash.Essentials.Touchpanel
         /// <returns></returns>
         private string GetUrlWithCorrectIp(string url)
         {
-            var lanAdapterId = CrestronEthernetHelper.GetAdapterdIdForSpecifiedAdapterType(EthernetAdapterType.EthernetLANAdapter);
-
-            var processorIp = CrestronEthernetHelper.GetEthernetParameter(CrestronEthernetHelper.ETHERNET_PARAMETER_TO_GET.GET_CURRENT_IP_ADDRESS, lanAdapterId);
+            var processorIp = ProcessorEthernetInfo.GetLanIpAddress();
+            var csIpAddress = MobileControlTouchpanelController.csIpAddress;
+            var csSubnetMask = MobileControlTouchpanelController.csSubnetMask;
 
             if (csIpAddress == null || csSubnetMask == null || url == null)
             {
@@ -584,6 +570,12 @@ namespace PepperDash.Essentials.Touchpanel
                 this.LogWarning("Invalid IP address: {deviceIpAddress}", ipInfo.DeviceIpAddress);
                 return false;
             }) ? csIpAddress.ToString() : processorIp;
+
+            if (ip == null)
+            {
+                this.LogWarning("The processor's LAN IP address is not known, leaving the URL as it is");
+                return url;
+            }
 
             var match = Regex.Match(url, @"^(https?)://([^:/]+):\d+/mc/app\?token=.+$");
             if (match.Success)

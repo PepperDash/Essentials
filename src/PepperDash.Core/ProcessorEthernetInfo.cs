@@ -54,6 +54,27 @@ public static class ProcessorEthernetInfo
         GetIpAddressForAdapterType(EthernetAdapterType.EthernetCSAdapter);
 
     /// <summary>
+    /// Gets the current subnet mask of the processor's control subnet (CS LAN) adapter, or <c>null</c>
+    /// when the processor has no control subnet.
+    /// </summary>
+    public static string GetCsLanSubnetMask()
+    {
+        try
+        {
+            var adapterId = CrestronEthernetHelper.GetAdapterdIdForSpecifiedAdapterType(EthernetAdapterType.EthernetCSAdapter);
+
+            return adapterId < 0
+                ? null
+                : GetParameter(CrestronEthernetHelper.ETHERNET_PARAMETER_TO_GET.GET_CURRENT_IP_MASK, adapterId);
+        }
+        catch (Exception)
+        {
+            // This processor does not have a control subnet.
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Gets the current IP address for the specified adapter type, or <c>null</c> when that adapter is
     /// not present on this processor.
     /// </summary>
