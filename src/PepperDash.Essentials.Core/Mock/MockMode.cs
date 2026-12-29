@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using PepperDash.Core;
 using Serilog.Events;
 
@@ -30,13 +32,29 @@ public static class MockMode
         return leases != null && leases.IsMocked(deviceKey);
     }
 
+    /// <summary>The mock behaviors running on mocked devices. Null until <see cref="Initialize"/> has run.</summary>
+    public static MockBehaviorRegistry Behaviors { get; private set; }
+
+    /// <summary>
+    /// Sends a command to a mocked device's behaviors in place of the device. See
+    /// <see cref="MockBehaviorRegistry.SendCommand"/>.
+    /// </summary>
+    /// <param name="deviceKey">The device.</param>
+    /// <param name="command">The interface method's name, such as <c>PowerOn</c>.</param>
+    /// <param name="source">Where the command came from; see <see cref="MockSource"/>.</param>
+    /// <param name="args">The method's arguments, if any.</param>
+    /// <returns><see cref="MockCommandResult.NotMocked"/> if the real method should run as usual.</returns>
+    public static MockCommandResult SendCommand(string deviceKey, string command, string source, params object[] args) =>
+        Behaviors?.SendCommand(deviceKey, command, source, args) ?? MockCommandResult.NotMocked;
+
     /// <summary>
     /// Creates the lease manager for the program's user folder, loads the lease file (dropping
     /// expired entries) and starts the expiry timer. Runs once; later calls only check for expiry.
     /// </summary>
     /// <param name="filePathPrefix">The program's file path prefix, <c>Global.FilePathPrefix</c>.</param>
     /// <param name="options">Lease length and ceiling. Null uses the defaults.</param>
-    public static void Initialize(string filePathPrefix, MockLeaseOptions options = null)
+    /// <param name="behaviorAssemblies">Essentials' own assemblies, to find mock behaviors in. Null looks only in this one.</param>
+    public static void Initialize(string filePathPrefix, MockLeaseOptions options = null, IEnumerable<Assembly> behaviorAssemblies = null)
     {
         lock (InitLock)
         {
@@ -56,7 +74,10 @@ public static class MockMode
             manager.LeaseStarted += OnLeaseStarted;
             manager.LeaseExtended += OnLeaseExtended;
             manager.LeaseEnded += OnLeaseEnded;
-            manager.LeaseEnded += ClearMockedValues;
+
+            var behaviors = new MockBehaviorRegistry(behaviorAssemblies ?? new[] { typeof(MockMode).Assembly }, manager, DeviceManager.GetDeviceForKey);
+            ConnectBehaviors(manager, behaviors);
+
             manager.FileError += OnFileError;
             manager.HandlerError += OnHandlerError;
 
@@ -68,9 +89,34 @@ public static class MockMode
 
             manager.Start();
             Leases = manager;
+            Behaviors = behaviors;
 
             RegisterConsoleCommands(manager);
         }
+    }
+
+    /// <summary>
+    /// Starts and stops behaviors with the leases, and clears a device's mocked values when its lease
+    /// ends. The order matters: behaviors stop before the values are cleared, or a late timer could set
+    /// one again.
+    /// </summary>
+    internal static void ConnectBehaviors(MockLeaseManager manager, MockBehaviorRegistry behaviors)
+    {
+        manager.LeaseStarted += (o, e) => behaviors.Start(e.DeviceKey);
+        manager.LeaseEnded += (o, e) => behaviors.Stop(e.DeviceKey);
+        manager.LeaseEnded += ClearMockedValues;
+        manager.LeaseEnded += (o, e) =>
+        {
+            // Mocked again while the old lease was ending: clearing may have wiped the new defaults.
+            if (!manager.IsMocked(e.DeviceKey))
+                return;
+            behaviors.Stop(e.DeviceKey);
+            behaviors.Start(e.DeviceKey);
+        };
+
+        // Leases restored from the file start here. Not AllDevicesInitialized: that is never raised if
+        // any device fails to initialize.
+        DeviceManager.AllDevicesActivated += (o, e) => behaviors.DevicesReady();
     }
 
     private static void RegisterConsoleCommands(MockLeaseManager manager)

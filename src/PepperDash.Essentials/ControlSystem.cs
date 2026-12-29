@@ -345,7 +345,13 @@ public class ControlSystem : CrestronControlSystem, ILoadConfig, IInitialization
                 CheckPluginVersionsAgainstConfig();
 
                 // Before any device activates, so an expired mock lease never takes effect.
-                Core.Mock.MockMode.Initialize(Global.FilePathPrefix);
+                // Mock behaviors come from Essentials' own assemblies only, named here so a plugin can't match.
+                Core.Mock.MockMode.Initialize(Global.FilePathPrefix, behaviorAssemblies: new[]
+                {
+                    typeof(Core.Mock.MockMode).Assembly,
+                    typeof(Devices.Common.DeviceFactory).Assembly,
+                    typeof(ControlSystem).Assembly,
+                });
 
                 Load();
                 Debug.LogMessage(LogEventLevel.Information, "Essentials load complete");
