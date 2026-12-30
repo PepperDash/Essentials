@@ -369,7 +369,7 @@ namespace PepperDash.Essentials.Core
             var key = args[1];
 
             // A blank key would delete every record belonging to this application.
-            // "deletesecret default " with a trailing space lands here.
+            // A double space, "deletesecret default  key", lands here.
             if (String.IsNullOrWhiteSpace(key))
             {
                 CrestronConsole.ConsoleCommandResponse("A secret key is required");
