@@ -71,8 +71,16 @@ public class ProcessorExtensionDeviceFactory
 
     private static void CheckForSecrets(IEnumerable<Newtonsoft.Json.Linq.JProperty> obj)
     {
-        foreach (var prop in obj.Where(prop => prop.Value as Newtonsoft.Json.Linq.JObject != null))
+        foreach (var prop in obj)
         {
+            if (prop.Value is Newtonsoft.Json.Linq.JArray array)
+            {
+                CheckForSecrets(array);
+                continue;
+            }
+
+            if (prop.Value as Newtonsoft.Json.Linq.JObject == null) continue;
+
             if (prop.Name.ToLower() == "secret")
             {
                 var secret = GetSecret(prop.Children().First().ToObject<SecretsPropertiesConfig>());
@@ -82,6 +90,22 @@ public class ProcessorExtensionDeviceFactory
             var recurseProp = prop.Value as Newtonsoft.Json.Linq.JObject;
             if (recurseProp == null) return;
             CheckForSecrets(recurseProp.Properties());
+        }
+    }
+
+    private static void CheckForSecrets(Newtonsoft.Json.Linq.JArray array)
+    {
+        // Resolving a secret replaces the array item, so walk a snapshot.
+        foreach (var item in array.ToList())
+        {
+            if (item is Newtonsoft.Json.Linq.JArray nestedArray)
+            {
+                CheckForSecrets(nestedArray);
+            }
+            else if (item is Newtonsoft.Json.Linq.JObject nestedObject)
+            {
+                CheckForSecrets(nestedObject.Properties());
+            }
         }
     }
 

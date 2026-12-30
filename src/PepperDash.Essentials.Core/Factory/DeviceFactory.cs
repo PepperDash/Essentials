@@ -147,8 +147,16 @@ public class DeviceFactory
 
     private static void CheckForSecrets(IEnumerable<JProperty> obj)
     {
-        foreach (var prop in obj.Where(prop => prop.Value as JObject != null))
+        foreach (var prop in obj)
         {
+            if (prop.Value is JArray array)
+            {
+                CheckForSecrets(array);
+                continue;
+            }
+
+            if (prop.Value as JObject == null) continue;
+
             if (prop.Name.Equals("secret", StringComparison.CurrentCultureIgnoreCase))
             {
                 var secret = GetSecret(prop.Children().First().ToObject<SecretsPropertiesConfig>());
@@ -157,6 +165,23 @@ public class DeviceFactory
             }
             if (prop.Value is not JObject recurseProp) return;
             CheckForSecrets(recurseProp.Properties());
+        }
+    }
+
+    private static void CheckForSecrets(JArray array)
+    {
+        // Resolving a secret replaces the array item, so walk a snapshot.
+        foreach (var item in array.ToList())
+        {
+            switch (item)
+            {
+                case JArray nestedArray:
+                    CheckForSecrets(nestedArray);
+                    break;
+                case JObject nestedObject:
+                    CheckForSecrets(nestedObject.Properties());
+                    break;
+            }
         }
     }
 
