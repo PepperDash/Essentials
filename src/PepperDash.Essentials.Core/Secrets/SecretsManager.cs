@@ -368,7 +368,15 @@ namespace PepperDash.Essentials.Core
 
             var key = args[1];
 
-            provider.SetSecret(key, "");
+            // A blank key would delete every record belonging to this application.
+            // A double space, "deletesecret default  key", lands here.
+            if (String.IsNullOrWhiteSpace(key))
+            {
+                CrestronConsole.ConsoleCommandResponse("A secret key is required");
+                return;
+            }
+
+            // Called once: a second call finds nothing to delete and reports a failure.
             response = provider.SetSecret(key, "")
                 ? $"Secret successfully deleted for {provider.Key}:{key}"
                 : $"Unable to delete secret for {provider.Key}:{key}";
