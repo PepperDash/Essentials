@@ -50,8 +50,20 @@ namespace PepperDash.Essentials.Core
         /// </summary>
         /// <param name="key">Secret Key</param>
         /// <param name="value">Secret Value</param>
+        /// <remarks>
+        /// The secret value must never be logged. The log file is routinely copied into tickets and
+        /// support threads.
+        /// </remarks>
         public bool SetSecret(string key, object value)
         {
+            // An empty key makes clearLocal/clearGlobal delete every record belonging to this
+            // application, including Mobile Control's pairing tokens.
+            if (String.IsNullOrWhiteSpace(key))
+            {
+                Debug.LogMessage(LogEventLevel.Information, this, "A secret key is required for provider {0}", Key);
+                return false;
+            }
+
             var secret = value as string;
             CrestronDataStore.CDS_ERROR returnCode;
 
@@ -60,7 +72,7 @@ namespace PepperDash.Essentials.Core
                 returnCode = CrestronDataStoreStatic.clearGlobal(key);
                 if (returnCode == CrestronDataStore.CDS_ERROR.CDS_SUCCESS)
                 {
-                    Debug.LogMessage(LogEventLevel.Information, this, "Successfully removed secret \"{0}\"", secret);
+                    Debug.LogMessage(LogEventLevel.Information, this, "Removed secret {0}:{1}", Key, key);
                     return true;
                 }
             }
@@ -70,7 +82,8 @@ namespace PepperDash.Essentials.Core
                 returnCode = CrestronDataStoreStatic.SetGlobalStringValue(key, secret);
                 if (returnCode == CrestronDataStore.CDS_ERROR.CDS_SUCCESS)
                 {
-                    Debug.LogMessage(LogEventLevel.Information, this, "Successfully set secret \"{0}\"", secret);
+                    // Length only: useful for spotting a truncated write, and not the value.
+                    Debug.LogMessage(LogEventLevel.Information, this, "Set secret {0}:{1} ({2} characters)", Key, key, secret.Length);
                     return true;
                 }
             }
